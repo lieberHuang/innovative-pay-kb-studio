@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>单药品创新支付 · 类-实体-关系知识提取与 Agent 验证工作台</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- 顶部四步可控流水线导航栏 -->
+  <header class="topbar">
+    <div class="brand-block">
+      <div class="brand-mark" aria-hidden="true">Rx</div>
+      <div>
+        <h1 class="brand-title">单药品创新支付知识工程台</h1>
+        <p class="brand-subtitle">资料提取「类 - 实体 - 关系」→ 人工审阅校准保存规则 → 受规则约束生成「知识图谱 + Wiki」综合 MD → Agent 测试流</p>
+      </div>
+    </div>
+
+    <nav class="pipeline-stepper" aria-label="知识提取流水线进度">
+      <button type="button" class="step-pill active" data-step="1" id="stepPill1">
+        <span class="step-num">1</span>
+        <span>资料投喂</span>
+      </button>
+      <span class="step-connector" aria-hidden="true"></span>
+      <button type="button" class="step-pill" data-step="2" id="stepPill2">
+        <span class="step-num">2</span>
+        <span>提取并校准类·实体·关系</span>
+      </button>
+      <span class="step-connector" aria-hidden="true"></span>
+      <button type="button" class="step-pill" data-step="3" id="stepPill3">
+        <span class="step-num">3</span>
+        <span>规则驱动生成 MD</span>
+      </button>
+      <span class="step-connector" aria-hidden="true"></span>
+      <button type="button" class="step-pill" data-step="4" id="stepPill4">
+        <span class="step-num">4</span>
+        <span>单药品 Agent 测试流</span>
+      </button>
+    </nav>
+
+    <div class="topbar-actions">
+      <span class="engine-status-badge" id="serverEngineBadge">正在检测推理引擎...</span>
+      <button type="button" class="btn btn-secondary" id="openConfigBtn">模型设置</button>
+    </div>
+  </header>
+
+  <!-- 主体双栏工作台 -->
+  <main class="workbench-grid">
+    <!-- 左侧：创新支付先验输入 + 多格式文档解析舱 -->
+    <aside class="input-dock" aria-label="知识输入与文档上传舱">
+      <div class="dock-section dock-quickbar">
+        <div class="section-header-row">
+          <h2 class="dock-heading">1. 项目资料与补充口径输入</h2>
+          <div class="inline-actions">
+            <button type="button" class="btn-link" id="loadSampleBtn">加载真实样例包</button>
+            <span class="divider-dot">·</span>
+            <button type="button" class="btn-link muted" id="resetAllBtn">清空</button>
+          </div>
+        </div>
+        <p class="dock-helper">上传 PDF / Word / Excel 后，先提取「类 - 实体 - 关系」供您核对修改，保存规则后再生成最终 Markdown 知识库。</p>
+      </div>
+
+      <div class="dock-section">
+        <label class="field-label" for="projectNameInput">创新支付项目名称</label>
+        <input type="text" id="projectNameInput" class="text-input" placeholder="例如：瑞享安康·泰瑞沙按疗效与封顶创新支付计划" />
+
+        <div class="two-col-fields">
+          <div>
+            <label class="field-label" for="drugNameInput">目标单药品</label>
+            <input type="text" id="drugNameInput" class="text-input" placeholder="商品名 / 通用名" />
+          </div>
+          <div>
+            <label class="field-label" for="paymentModelInput">支付模式类型</label>
+            <input type="text" id="paymentModelInput" class="text-input" placeholder="如：疗效退费 + 年度封顶" />
+          </div>
+        </div>
+      </div>
+
+      <div class="dock-section">
+        <div class="section-header-row">
+          <label class="field-label" for="priorNotesInput">创新支付先验知识与补充口径</label>
+          <span class="char-counter" id="priorCharCount">0 字</span>
+        </div>
+        <textarea
+          id="priorNotesInput"
+          class="textarea-input"
+          rows="5"
+          placeholder="输入需补充或覆盖旧文档的项目规则，例如：&#10;1. 单盒挂网价、买赠/报销阶梯、年度自付封顶金额；&#10;2. 按疗效退费的 RECIST 评估周期与退费比例；&#10;3. 断药宽限期天数、特殊客诉豁免口径..."
+        ></textarea>
+      </div>
+
+      <div class="dock-section">
+        <div class="section-header-row">
+          <span class="field-label">项目参考资料（PDF / Word / Excel）</span>
+          <span class="file-counter" id="docCountBadge">0 份文档</span>
+        </div>
+
+        <label class="upload-dropzone" id="uploadDropzone" for="fileUploadInput">
+          <input
+            type="file"
+            id="fileUploadInput"
+            multiple
+            accept=".pdf,.docx,.doc,.xlsx,.xls,.csv,.tsv,.md,.txt"
+            hidden
+          />
+          <div class="dropzone-title">点击选择或拖拽多格式资料至此</div>
+          <div class="dropzone-meta">支持 .pdf · .docx/.doc · .xlsx/.xls · .csv · .md（自动还原表格结构）</div>
+        </label>
+
+        <ul class="parsed-file-list" id="parsedFileList" aria-live="polite"></ul>
+      </div>
+
+      <div class="dock-footer">
+        <button type="button" class="btn btn-primary btn-block" id="runExtractGraphBtn">
+          第一步：提取「类 - 实体 - 关系」
+        </button>
+        <button type="button" class="btn btn-secondary btn-block mt-8" id="dockGenerateMdBtn" disabled>
+          第二步：基于已保存图谱规则生成 MD
+        </button>
+        <div class="extract-progress" id="extractProgressBox" hidden>
+          <div class="progress-bar-track">
+            <div class="progress-bar-fill" id="extractProgressFill"></div>
+          </div>
+          <p class="progress-stage-text" id="extractProgressText">正在准备解析管线...</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右侧：四合一主工作区 -->
+    <section class="workspace-main">
+      <!-- 顶部视图切换 Tabs -->
+      <div class="workspace-header">
+        <div class="workspace-tabs" role="tablist">
+          <button type="button" class="tab-btn active" role="tab" data-tab="graph" id="tabBtnGraph">
+            1. 类·实体·关系图谱校准
+            <span class="tab-badge" id="graphCountBadge">待提取</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" data-tab="wiki" id="tabBtnWiki">
+            2. 六维 Wiki 预览
+            <span class="tab-badge" id="wikiCountBadge">待生成</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" data-tab="markdown" id="tabBtnMarkdown">
+            3. 单文件综合 Markdown
+            <span class="tab-badge accent" id="mdSizeBadge">待生成</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" data-tab="agent" id="tabBtnAgent">
+            4. 单药品 Agent 测试流
+            <span class="tab-badge" id="testPassBadge">未测试</span>
+          </button>
+        </div>
+
+        <div class="workspace-quick-export">
+          <button type="button" class="btn btn-secondary btn-sm" id="copyMdQuickBtn" disabled>复制综合 MD</button>
+          <button type="button" class="btn btn-primary btn-sm" id="downloadMdQuickBtn" disabled>导出 Agent 知识库 (.md)</button>
+        </div>
+      </div>
+
+      <!-- 空状态引导页 -->
+      <div class="empty-stage" id="emptyStage">
+        <div class="empty-stage-inner">
+          <div class="empty-kicker">人机协同 · 规则受控的单药品 Agent 知识工程流程</div>
+          <h2 class="empty-headline">先从项目资料提取「类 - 实体 - 关系」并人工校准锁定，再将其作为硬性业务规则生成综合 Markdown 知识库</h2>
+          <p class="empty-desc">
+            创新支付项目条款严谨，退费比例、封顶盒数、准入红线与宽限期差之毫厘便会导致客诉风险。本工作台支持您先从 PDF / Word / Excel 抽取<strong>本体类（Classes）、业务实体（Entities）与触发关系（Relations）</strong>，在页面上直观增删改并保存确认后，再严格受该规则约束生成包含知识图谱与六维 Wiki 的单文件 Markdown。
+          </p>
+          <div class="empty-flow-cards">
+            <div class="flow-card">
+              <div class="flow-card-step">阶段 1 · 本体与图谱抽取</div>
+              <div class="flow-card-title">自动识别「类 - 实体 - 关系」</div>
+              <p>从立项书、SOP 手册与退费测算表中提取领域本体类、关键阈值实体与因果约束三元组。</p>
+            </div>
+            <div class="flow-card">
+              <div class="flow-card-step">阶段 2 · 人工审阅与调整保存</div>
+              <div class="flow-card-title">画布点选快编 + 三表批量增删改</div>
+              <p>自由调整类目、修正实体数值属性、增补或删减关系条件，一键保存锁定为权威规则基线。</p>
+            </div>
+            <div class="flow-card">
+              <div class="flow-card-step">阶段 3 · 规则驱动生成与验证</div>
+              <div class="flow-card-title">受规则约束生成 MD + Agent 测试流</div>
+              <p>凡原资料与已保存图谱不一致处一律服从新规则，产出单文件综合 MD 并直接跑批测试。</p>
+            </div>
+          </div>
+          <div class="empty-cta-row">
+            <button type="button" class="btn btn-primary" id="emptyLoadSampleBtn">
+              一键加载「泰瑞沙®双轨创新支付」真实多格式样例包并提取「类 - 实体 - 关系」
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 抽取结果顶栏元信息摘要 -->
+      <div class="project-meta-strip" id="projectMetaStrip" hidden>
+        <div class="meta-strip-main">
+          <span class="meta-drug-pill" id="metaDrugPill">-</span>
+          <strong class="meta-project-title" id="metaProjectTitle">-</strong>
+          <span class="meta-model-tag" id="metaModelTag">-</span>
+        </div>
+        <div class="meta-strip-right">
+          <span class="meta-engine-note" id="metaEngineNote">-</span>
+        </div>
+      </div>
+
+      <div class="warning-banner" id="warningBanner" hidden></div>
+
+      <!-- ====================================================================
+           面板 1：类 - 实体 - 关系 审阅、调整与规则保存工作台
+           ==================================================================== -->
+      <div class="tab-panel" id="panelGraph" hidden>
+        <!-- 图谱规则治理与保存控制条 -->
+        <div class="rule-governance-bar">
+          <div class="gov-left">
+            <div class="mode-seg-group" role="group" aria-label="图谱编辑视图切换">
+              <button type="button" class="seg-btn active" id="modeCanvasBtn">拓扑画布 + 节点快编</button>
+              <button type="button" class="seg-btn" id="modeTableBtn">「类 · 实体 · 关系」结构化表编辑</button>
+            </div>
+            <span class="gov-stats" id="govStatsText">0 类 · 0 实体 · 0 关系</span>
+            <span class="rule-status-pill unsaved" id="ruleSaveStatusPill">草稿待保存确认</span>
+          </div>
+
+          <div class="gov-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="saveGraphRulesBtn">
+              保存调整后的图谱规则
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" id="generateMdFromGraphBtn">
+              基于已保存规则生成 MD 文档
+            </button>
+          </div>
+        </div>
+
+        <!-- 子模式 A：可视化力导向画布 + 右侧选中实体/关系即时编辑器 -->
+        <div class="graph-layout" id="graphVisualMode">
+          <div class="graph-canvas-card">
+            <div class="graph-toolbar">
+              <div class="category-filter-bar" id="graphCategoryBar"></div>
+              <div class="graph-controls">
+                <input type="search" id="graphSearchInput" class="input-compact" placeholder="检索实体或属性..." />
+                <button type="button" class="btn btn-secondary btn-xs" id="quickAddEntityCanvasBtn">+ 新增实体</button>
+                <button type="button" class="btn btn-secondary btn-xs" id="graphResetViewBtn">居中复位</button>
+              </div>
+            </div>
+            <div class="canvas-stage-wrap" id="canvasStageWrap">
+              <canvas id="kgCanvas"></canvas>
+              <div class="canvas-hint">滚轮缩放 · 拖拽节点调整布局 · 点击任意节点在右侧直接编辑属性与关系</div>
+            </div>
+          </div>
+
+          <!-- 右侧：选中实体即时编辑与关联关系增删面板 -->
+          <aside class="graph-inspector" id="graphInspector">
+            <div id="inspectorEmptyHint" class="inspector-empty">
+              点击左侧图谱中的任意实体节点，即可在此直接修改其<strong>名称、所属类、量化属性阈值与上下游关系</strong>。
+            </div>
+
+            <div id="inspectorEditForm" hidden>
+              <div class="section-header-row">
+                <span class="inspector-cat-badge" id="inspNodeIdBadge">E01</span>
+                <button type="button" class="btn-link danger" id="deleteSelectedNodeBtn">删除该实体</button>
+              </div>
+
+              <label class="field-label" for="inspLabelInput">实体名称</label>
+              <input type="text" id="inspLabelInput" class="text-input mb-8" />
+
+              <label class="field-label" for="inspCategorySelect">所属本体类 (Class)</label>
+              <select id="inspCategorySelect" class="text-input mb-8"></select>
+
+              <label class="field-label" for="inspAttrInput">关键量化属性 / 规则阈值</label>
+              <input type="text" id="inspAttrInput" class="text-input mb-8" placeholder="如：满3盒退70%（¥11,718）；初审≤2个工作日" />
+
+              <label class="field-label" for="inspSummaryInput">业务定义与核验要点</label>
+              <textarea id="inspSummaryInput" class="textarea-input compact-textarea mb-8" rows="3"></textarea>
+
+              <button type="button" class="btn btn-secondary btn-xs btn-block mb-12" id="applyNodeEditBtn">
+                应用实体修改至画布
+              </button>
+
+              <div class="inspector-relations">
+                <div class="section-header-row sub-heading-row">
+                  <h4 class="sub-heading-inline">关联语义关系 (SPO)</h4>
+                  <button type="button" class="btn-link" id="toggleQuickEdgeFormBtn">+ 新增关联边</button>
+                </div>
+
+                <!-- 快速为当前节点新增一条关系边 -->
+                <div class="quick-edge-box" id="quickEdgeForm" hidden>
+                  <select id="quickEdgeDirSelect" class="text-input mb-6">
+                    <option value="out">当前实体作为【头实体】连向 →</option>
+                    <option value="in">其他实体连向 → 当前实体作为【尾实体】</option>
+                  </select>
+                  <input type="text" id="quickEdgeRelInput" class="text-input mb-6" placeholder="关系谓词（如：触发退费 / 前置要求）" />
+                  <select id="quickEdgePeerSelect" class="text-input mb-6"></select>
+                  <input type="text" id="quickEdgeCondInput" class="text-input mb-6" placeholder="触发条件/阈值（如：RECIST评估首次客观PD）" />
+                  <div class="inline-actions right">
+                    <button type="button" class="btn btn-secondary btn-xs" id="cancelQuickEdgeBtn">取消</button>
+                    <button type="button" class="btn btn-primary btn-xs" id="addQuickEdgeBtn">添加关系</button>
+                  </div>
+                </div>
+
+                <ul class="relation-list" id="inspRelationList"></ul>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <!-- 子模式 B：「类 - 实体 - 关系 - 项目元信息」结构化全表编辑器 -->
+        <div class="schema-editor-layout" id="graphTableMode" hidden>
+          <div class="schema-subnav">
+            <button type="button" class="schema-tab active" data-stab="classes" id="stabClasses">
+              本体类定义 (Classes) <span id="stabCountClasses">0</span>
+            </button>
+            <button type="button" class="schema-tab" data-stab="entities" id="stabEntities">
+              实体列表校准 (Entities) <span id="stabCountEntities">0</span>
+            </button>
+            <button type="button" class="schema-tab" data-stab="relations" id="stabRelations">
+              关系规则三元组 (Relations) <span id="stabCountRelations">0</span>
+            </button>
+            <button type="button" class="schema-tab" data-stab="meta" id="stabMeta">
+              项目基础元信息与 Mermaid 预览
+            </button>
+          </div>
+
+          <!-- 1) 本体类表编辑 -->
+          <div class="schema-pane" id="spaneClasses">
+            <div class="spane-toolbar">
+              <p class="spane-desc">定义本项目知识图谱的顶层概念分类（Classes）。您可以修改类名称、业务边界定义，或新增项目特有的概念类。</p>
+              <button type="button" class="btn btn-secondary btn-sm" id="addClassRowBtn">+ 新增本体类</button>
+            </div>
+            <div class="spane-table-wrap">
+              <table class="edit-table">
+                <thead>
+                  <tr>
+                    <th style="width: 140px;">类编码 (Code)</th>
+                    <th style="width: 170px;">中文类名称</th>
+                    <th style="width: 72px;">标识色</th>
+                    <th>业务边界与规则说明</th>
+                    <th style="width: 90px;">实体数</th>
+                    <th style="width: 70px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="classesEditTbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 2) 实体表编辑 -->
+          <div class="schema-pane" id="spaneEntities" hidden>
+            <div class="spane-toolbar">
+              <div class="inline-actions">
+                <select id="entityTableClassFilter" class="text-input" style="width: 180px;"></select>
+                <input type="search" id="entityTableSearch" class="text-input" style="width: 220px;" placeholder="筛选实体名称或属性阈值..." />
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="addEntityRowBtn">+ 新增业务实体</button>
+            </div>
+            <div class="spane-table-wrap">
+              <table class="edit-table">
+                <thead>
+                  <tr>
+                    <th style="width: 76px;">ID</th>
+                    <th style="width: 210px;">实体名称</th>
+                    <th style="width: 165px;">所属类 (Class)</th>
+                    <th style="width: 260px;">核准量化属性 / 阈值（直接约束MD）</th>
+                    <th>业务定义与核验要点</th>
+                    <th style="width: 68px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="entitiesEditTbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 3) 关系三元组表编辑 -->
+          <div class="schema-pane" id="spaneRelations" hidden>
+            <div class="spane-toolbar">
+              <p class="spane-desc">每一行代表一条受控业务因果或权责规则：<code>头实体 → 语义关系 → 尾实体（触发条件/数值阈值）</code>，生成 MD 时将强制遵从。</p>
+              <button type="button" class="btn btn-secondary btn-sm" id="addRelationRowBtn">+ 新增语义关系</button>
+            </div>
+            <div class="spane-table-wrap">
+              <table class="edit-table">
+                <thead>
+                  <tr>
+                    <th style="width: 72px;">规则ID</th>
+                    <th style="width: 210px;">头实体 (Subject)</th>
+                    <th style="width: 155px;">语义关系 (Predicate)</th>
+                    <th style="width: 210px;">尾实体 (Object)</th>
+                    <th>触发条件 / 数值阈值 (Condition)</th>
+                    <th style="width: 140px;">依据来源</th>
+                    <th style="width: 68px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="relationsEditTbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 4) 项目基础元信息校准 + 实时 Mermaid 预览 -->
+          <div class="schema-pane" id="spaneMeta" hidden>
+            <div class="meta-mermaid-grid">
+              <div class="meta-edit-card">
+                <h4 class="card-sub-title">项目核心元信息校准（写入 MD YAML 头与概览表）</h4>
+                <div class="meta-form-grid">
+                  <div>
+                    <label class="field-label">项目全称</label>
+                    <input type="text" id="metaEditProjectName" class="text-input" />
+                  </div>
+                  <div>
+                    <label class="field-label">目标药品商品名</label>
+                    <input type="text" id="metaEditBrandName" class="text-input" />
+                  </div>
+                  <div>
+                    <label class="field-label">药品通用名</label>
+                    <input type="text" id="metaEditGenericName" class="text-input" />
+                  </div>
+                  <div>
+                    <label class="field-label">剂型与包装规格</label>
+                    <input type="text" id="metaEditSpec" class="text-input" />
+                  </div>
+                  <div>
+                    <label class="field-label">单盒参考挂网价</label>
+                    <input type="text" id="metaEditPrice" class="text-input" />
+                  </div>
+                  <div>
+                    <label class="field-label">创新支付模式分类</label>
+                    <input type="text" id="metaEditModel" class="text-input" />
+                  </div>
+                  <div class="full-span">
+                    <label class="field-label">项目执行周期</label>
+                    <input type="text" id="metaEditPeriod" class="text-input" />
+                  </div>
+                  <div class="full-span">
+                    <label class="field-label">核定覆盖适应症</label>
+                    <input type="text" id="metaEditIndication" class="text-input" />
+                  </div>
+                  <div class="full-span">
+                    <label class="field-label">项目核心机制摘要</label>
+                    <textarea id="metaEditSummary" class="textarea-input compact-textarea" rows="3"></textarea>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mermaid-live-card">
+                <h4 class="card-sub-title">实时同步生成的 Mermaid 业务拓扑源码</h4>
+                <p class="dock-helper mb-8">随您对实体与关系的增删改自动重算，生成 MD 时将原样嵌入文档第一部分：</p>
+                <pre id="mermaidSourcePre" class="mermaid-pre"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 面板 2：六维结构化 Wiki 手册 -->
+      <div class="tab-panel" id="panelWiki" hidden>
+        <div class="wiki-layout">
+          <nav class="wiki-toc" aria-label="Wiki 章节导航">
+            <div class="toc-title">基于图谱规则生成的六维目录</div>
+            <ul class="toc-list" id="wikiTocList"></ul>
+            <div class="toc-tip" id="wikiRuleVersionNote">
+              提示：当前 Wiki 各章节均受已保存的「类 - 实体 - 关系」规则约束生成。若需调整比例、盒数或条件，可返回第 1 页签修改图谱保存后重新生成。
+            </div>
+          </nav>
+          <article class="wiki-reader" id="wikiReader"></article>
+        </div>
+      </div>
+
+      <!-- 面板 3：单文件综合 Markdown 编辑器与预览器 -->
+      <div class="tab-panel" id="panelMarkdown" hidden>
+        <div class="md-workbench">
+          <div class="md-toolbar">
+            <div class="md-stats" id="mdStatsBar">
+              <span>规则版本：<strong id="statRuleRev">v1</strong></span>
+              <span>总字数：<strong id="statChars">0</strong></span>
+              <span>预估 Token：<strong id="statTokens">0</strong></span>
+              <span>核准类/实体/关系：<strong id="statGraphTriplet">0/0/0</strong></span>
+            </div>
+            <div class="md-actions">
+              <span class="sync-indicator" id="mdSyncStatus">已与 Agent 测试流实时绑定</span>
+              <button type="button" class="btn btn-secondary btn-xs" id="copyMdBtn">复制全文</button>
+              <button type="button" class="btn btn-primary btn-xs" id="downloadMdBtn">下载 .md 文件</button>
+            </div>
+          </div>
+
+          <div class="md-split-pane">
+            <div class="md-editor-col">
+              <div class="pane-col-header">单文件综合 Markdown 源码（含第一部分核准图谱规则库 + 第二部分六维 Wiki）</div>
+              <textarea id="comprehensiveMdEditor" class="md-source-textarea" spellcheck="false"></textarea>
+            </div>
+            <div class="md-preview-col">
+              <div class="pane-col-header">结构化渲染预览（单药品 Agent 实际挂载的知识库形态）</div>
+              <div id="comprehensiveMdPreview" class="markdown-body"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 面板 4：单药品 Agent 问答测试流 -->
+      <div class="tab-panel" id="panelAgent" hidden>
+        <div class="agent-test-layout">
+          <div class="test-suite-col">
+            <div class="suite-header">
+              <div>
+                <h3 class="suite-title">单药品 Agent 自动化回归测试流</h3>
+                <p class="suite-desc">严格将生成的「单文件综合 Markdown」作为唯一知识底座，校验调整后的图谱规则是否被准确执行。</p>
+              </div>
+              <div class="suite-actions">
+                <button type="button" class="btn btn-secondary btn-xs" id="addCustomCaseBtn">+ 新增用例</button>
+                <button type="button" class="btn btn-primary btn-sm" id="runAllTestsBtn">一键运行测试流</button>
+              </div>
+            </div>
+
+            <div class="suite-summary-bar" id="suiteSummaryBar">
+              <span>用例总数：<strong id="sumTotalCases">0</strong></span>
+              <span>已执行：<strong id="sumExecutedCases">0</strong></span>
+              <span>核验通过：<strong id="sumPassedCases">0</strong></span>
+            </div>
+
+            <div class="add-case-form" id="addCaseForm" hidden>
+              <div class="two-col-fields">
+                <input type="text" id="newCaseCategory" class="text-input" placeholder="测试维度（如：规则变更验证）" />
+                <input type="text" id="newCasePersona" class="text-input" placeholder="提问角色（如：复诊患者）" />
+              </div>
+              <input type="text" id="newCaseQuestion" class="text-input" placeholder="输入测试问题..." />
+              <input type="text" id="newCasePoints" class="text-input" placeholder="期望命中的新规则关键点（逗号分隔）" />
+              <div class="inline-actions right">
+                <button type="button" class="btn btn-secondary btn-xs" id="cancelAddCaseBtn">取消</button>
+                <button type="button" class="btn btn-primary btn-xs" id="saveCustomCaseBtn">加入测试流</button>
+              </div>
+            </div>
+
+            <ul class="test-case-list" id="testCaseList"></ul>
+          </div>
+
+          <div class="agent-sandbox-col">
+            <div class="sandbox-header">
+              <div>
+                <h3 class="sandbox-title">单药品 Agent 交互验证沙盒 & 证据溯源</h3>
+                <p class="sandbox-desc">自由追问测试，实时查看命中的核准图谱实体（可点击回跳图谱）与引用章节。</p>
+              </div>
+              <button type="button" class="btn-link muted" id="clearChatBtn">清空对话</button>
+            </div>
+
+            <div class="chat-stream" id="agentChatStream">
+              <div class="chat-empty-hint">
+                点击左侧「一键运行测试流」批量验证，或在下方输入框直接向单药品 Agent 提问。
+              </div>
+            </div>
+
+            <form class="chat-input-bar" id="agentChatForm">
+              <input
+                type="text"
+                id="agentQuestionInput"
+                class="text-input"
+                placeholder="输入创新支付相关问题，验证保存后的图谱规则是否已在 Agent 回答中生效..."
+                autocomplete="off"
+              />
+              <button type="submit" class="btn btn-primary" id="sendAgentQuestionBtn">发送验证</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 弹窗 1：模型与抽取引擎配置 -->
+  <div class="modal-backdrop" id="configModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="configModalTitle">
+      <div class="modal-header">
+        <h3 id="configModalTitle">大模型 API 与抽取引擎配置</h3>
+        <button type="button" class="btn-close" id="closeConfigModalBtn" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note" id="serverLlmHint">
+          支持 DeepSeek / 通义千问 / OpenAI / Gemini 接口；若选择纯本地模式，将使用内置结构化规则与图谱编译引擎毫秒级完成提取与生成。
+        </p>
+
+        <label class="field-label" for="backendApiBaseInput">后端解析与推理服务地址（GitHub Pages 访问时默认直连阿里云 ECS）</label>
+        <input
+          type="text"
+          id="backendApiBaseInput"
+          class="text-input mb-8"
+          placeholder="留空自动识别（github.io 自动连接 https://101.132.38.176/innovative-pay）"
+        />
+
+        <label class="field-label" for="llmModeSelect">运行模式</label>
+        <select id="llmModeSelect" class="text-input">
+          <option value="auto">智能优先模式（默认调用已配置的 DeepSeek 大模型执行深度抽取与规则编译）</option>
+          <option value="local_only">纯本地结构化规则引擎（毫秒级响应，不消耗外部 Token）</option>
+        </select>
+
+        <div id="customLlmFields">
+          <div class="two-col-fields">
+            <div>
+              <label class="field-label" for="llmProviderSelect">接口协议类型</label>
+              <select id="llmProviderSelect" class="text-input">
+                <option value="openai_compatible">OpenAI 兼容协议 (DeepSeek / Qwen / GPT)</option>
+                <option value="gemini_native">Google Gemini 原生 REST API</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="llmPresetSelect">常用服务商快捷填充</label>
+              <select id="llmPresetSelect" class="text-input">
+                <option value="">-- 选择预设自动填入地址与模型 --</option>
+                <option value="deepseek">DeepSeek (deepseek-chat)</option>
+                <option value="qwen">通义千问 DashScope (qwen-plus)</option>
+                <option value="openai">OpenAI (gpt-4o-mini)</option>
+                <option value="gemini">Google Gemini (gemini-2.5-flash)</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="field-label mt-8" for="llmBaseUrlInput">API Base URL</label>
+          <input type="text" id="llmBaseUrlInput" class="text-input" placeholder="https://api.deepseek.com/v1" />
+
+          <div class="two-col-fields">
+            <div>
+              <label class="field-label" for="llmModelInput">模型名称 (Model)</label>
+              <input type="text" id="llmModelInput" class="text-input" placeholder="deepseek-chat" />
+            </div>
+            <div>
+              <label class="field-label" for="llmApiKeyInput">覆盖 API Key（留空则使用服务端已配置的 DeepSeek 密钥）</label>
+              <input type="password" id="llmApiKeyInput" class="text-input" placeholder="留空即自动使用服务端密钥" />
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelConfigBtn">取消</button>
+        <button type="button" class="btn btn-primary" id="saveConfigBtn">保存配置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 2：单文档解析原文与表格抽检 -->
+  <div class="modal-backdrop" id="docPreviewModal" hidden>
+    <div class="modal-card modal-lg" role="dialog" aria-modal="true" aria-labelledby="docPreviewTitle">
+      <div class="modal-header">
+        <h3 id="docPreviewTitle">文档解析结果抽检</h3>
+        <button type="button" class="btn-close" id="closeDocPreviewBtn" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="doc-preview-meta" id="docPreviewMeta"></div>
+        <div class="markdown-body doc-preview-content" id="docPreviewBody"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 轻提示 Toast -->
+  <div class="toast" id="appToast" hidden></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
