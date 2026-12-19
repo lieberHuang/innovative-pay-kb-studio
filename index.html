@@ -219,12 +219,53 @@
           </div>
 
           <div class="gov-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="toggleAuditDrawerBtn" hidden>
+              准确性审计报告
+            </button>
             <button type="button" class="btn btn-secondary btn-sm" id="saveGraphRulesBtn">
               保存调整后的图谱规则
             </button>
             <button type="button" class="btn btn-primary btn-sm" id="generateMdFromGraphBtn">
               基于已保存规则生成 MD 文档
             </button>
+          </div>
+        </div>
+
+        <!-- 交叉审计与准确度质检摘要条 + 可展开详情抽屉 -->
+        <div class="audit-strip" id="auditSummaryStrip" hidden>
+          <div class="audit-strip-left">
+            <span class="audit-score-pill" id="auditScorePill">完整度 --</span>
+            <span class="audit-pass-summary" id="auditSummaryText">正在核验抽取覆盖度...</span>
+          </div>
+          <button type="button" class="btn-link" id="expandAuditBtn">展开质检详情</button>
+        </div>
+
+        <div class="audit-drawer" id="auditDetailDrawer" hidden>
+          <div class="audit-drawer-grid">
+            <div class="audit-card">
+              <div class="audit-card-title">自动补漏与纠偏记录（Pass 2 审计成果）</div>
+              <ul class="audit-list" id="auditFixedList"></ul>
+            </div>
+            <div class="audit-card">
+              <div class="audit-card-title">关键量化指标覆盖核对</div>
+              <div class="audit-metrics-wrap">
+                <table class="data-table" id="auditMetricsTable">
+                  <thead>
+                    <tr>
+                      <th>核心指标</th>
+                      <th>核定数值</th>
+                      <th>来源</th>
+                      <th>状态</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="audit-card">
+              <div class="audit-card-title warn">需人工重点复核提示</div>
+              <ul class="audit-list" id="auditAttentionList"></ul>
+            </div>
           </div>
         </div>
 
@@ -268,6 +309,20 @@
 
               <label class="field-label" for="inspSummaryInput">业务定义与核验要点</label>
               <textarea id="inspSummaryInput" class="textarea-input compact-textarea mb-8" rows="3"></textarea>
+
+              <div class="two-col-fields mb-8" style="margin-top:0;">
+                <div>
+                  <label class="field-label" for="inspSourceRefInput">证据来源页码</label>
+                  <input type="text" id="inspSourceRefInput" class="text-input" placeholder="如：PDF第1页" />
+                </div>
+                <div>
+                  <label class="field-label" for="inspVerifyStatusSelect">核验状态</label>
+                  <select id="inspVerifyStatusSelect" class="text-input">
+                    <option value="已核实">已核实</option>
+                    <option value="待人工确认">待人工确认</option>
+                  </select>
+                </div>
+              </div>
 
               <button type="button" class="btn btn-secondary btn-xs btn-block mb-12" id="applyNodeEditBtn">
                 应用实体修改至画布
@@ -356,9 +411,11 @@
                     <th style="width: 76px;">ID</th>
                     <th style="width: 210px;">实体名称</th>
                     <th style="width: 165px;">所属类 (Class)</th>
-                    <th style="width: 260px;">核准量化属性 / 阈值（直接约束MD）</th>
+                    <th style="width: 240px;">核准量化属性 / 阈值（直接约束MD）</th>
                     <th>业务定义与核验要点</th>
-                    <th style="width: 68px;">操作</th>
+                    <th style="width: 125px;">来源页码</th>
+                    <th style="width: 100px;">核验状态</th>
+                    <th style="width: 64px;">操作</th>
                   </tr>
                 </thead>
                 <tbody id="entitiesEditTbody"></tbody>

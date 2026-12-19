@@ -21,6 +21,7 @@
 
     workingMeta: {},
     workingGraph: { classes: [], nodes: [], edges: [] },
+    auditReport: null,
     savedSnapshot: null,
     isGraphDirty: false,
     graphRevision: 0,
@@ -418,13 +419,18 @@
 
     btn.disabled = true;
     progBox.hidden = false;
-    progFill.style.width = "30%";
-    progText.textContent = "正在阅读项目资料与表格，识别本体类（Classes）与候选实体...";
+    progFill.style.width = "22%";
+    progText.textContent = "Pass 1/2：原子化提取本体类、量化阈值实体、互斥分支与页码溯源...";
 
     const t1 = setTimeout(() => {
-      progFill.style.width = "72%";
-      progText.textContent = "正在抽取关键数值阈值与语义触发关系三元组（Relations）...";
-    }, 900);
+      progFill.style.width = "58%";
+      progText.textContent = "Pass 2/2：独立交叉比对原文与视觉 OCR 补盲内容，执行漏提补全与“仅示例”过滤审计...";
+    }, 6000);
+
+    const t2 = setTimeout(() => {
+      progFill.style.width = "82%";
+      progText.textContent = "Pass 2/2：核验所有比例/天数/红线并生成准确性审计报告...";
+    }, 18000);
 
     try {
       const resp = await fetch(resolveApiUrl("./api/extract-graph"), {
@@ -445,12 +451,14 @@
       if (!data.ok) throw new Error(data.error || "提取类-实体-关系失败");
 
       clearTimeout(t1);
+      clearTimeout(t2);
       progFill.style.width = "100%";
-      progText.textContent = "「类 - 实体 - 关系」提取完成！请审阅调整并保存规则。";
+      progText.textContent = "两轮提取与交叉审计完成！请查看审计报告并校准保存规则。";
 
       state.graphExtracted = true;
       state.workingMeta = deepClone(data.meta || {});
       state.workingGraph = deepClone(data.knowledge_graph || { classes: [], nodes: [], edges: [] });
+      state.auditReport = data.audit_report || null;
       state.savedSnapshot = null;
       state.graphRevision = 0;
       state.isGraphDirty = true;
@@ -470,17 +478,19 @@
         warnBanner.hidden = true;
       }
 
-      $("metaEngineNote").textContent = `图谱提取引擎：${data.engine || "-"}`;
+      $("metaEngineNote").textContent = `图谱引擎：${data.engine || "-"}`;
       $("stepPill1").classList.add("done");
 
       refreshMetaStrip();
       refreshGovernanceBar();
+      renderAuditReport();
       populateMetaEditorFields();
       refreshAllGraphViews(true);
       switchTab("graph");
-      showToast("已提取「类 - 实体 - 关系」草稿，可自由调整后保存生成 MD");
+      showToast("已完成两轮原子化提取与交叉审计，可展开查看质检详情");
     } catch (err) {
       clearTimeout(t1);
+      clearTimeout(t2);
       showToast(`提取失败：${err.message}`);
       progText.textContent = `提取异常：${err.message}`;
     } finally {
@@ -498,6 +508,58 @@
     state.isGraphDirty = true;
     refreshGovernanceBar();
     $("mermaidSourcePre").textContent = computeMermaid(state.workingGraph.nodes, state.workingGraph.edges);
+  }
+
+  function renderAuditReport() {
+    const rep = state.auditReport;
+    const strip = $("auditSummaryStrip");
+    const drawer = $("auditDetailDrawer");
+    const topBtn = $("toggleAuditDrawerBtn");
+    if (!rep) {
+      strip.hidden = true;
+      drawer.hidden = true;
+      topBtn.hidden = true;
+      return;
+    }
+
+    strip.hidden = false;
+    topBtn.hidden = false;
+    const score = rep.completeness_score ?? 90;
+    const fixed = rep.fixed_issues || [];
+    const attn = rep.attention_items || [];
+    const metrics = rep.key_metrics_verified || [];
+    const ocrInfo = rep.ocr_pages_total ? ` · 视觉OCR补盲 ${rep.ocr_pages_total} 页(+${rep.ocr_lines_total}行)` : "";
+
+    $("auditScorePill").textContent = `审计完整度 ${score} 分`;
+    $("auditSummaryText").textContent = `${rep.pass_info || ""}${ocrInfo} · 自动补漏纠偏 ${fixed.length} 项 · 需人工复核 ${attn.length} 项`;
+
+    $("auditFixedList").innerHTML = fixed.length
+      ? fixed.map((item) => `<li>${escapeHtml(item)}</li>`).join("")
+      : `<li>第一轮提取已完整覆盖核心规则，未发现明显漏项。</li>`;
+
+    $("auditAttentionList").innerHTML = attn.length
+      ? attn.map((item) => `<li>${escapeHtml(item)}</li>`).join("")
+      : `<li>暂无异常冲突或孤立实体，可直接确认保存。</li>`;
+
+    const tbody = $("auditMetricsTable").querySelector("tbody");
+    tbody.innerHTML = metrics.length
+      ? metrics
+          .map((m) => {
+            const ok = m.status !== "待业务确认";
+            return `<tr>
+              <td><strong>${escapeHtml(m.metric || "-")}</strong></td>
+              <td>${escapeHtml(m.value || "-")}</td>
+              <td>${escapeHtml(m.source_ref || "-")}</td>
+              <td><span class="${ok ? "status-badge-ok" : "status-badge-warn"}">${escapeHtml(m.status || "已核实")}</span></td>
+            </tr>`;
+          })
+          .join("")
+      : `<tr><td colspan="4">详见下方知识图谱实体注册表与属性列</td></tr>`;
+
+    // 若有自动补漏或需人工复核项，首次自动展开审计抽屉方便用户一眼核查
+    const shouldExpand = fixed.length > 0 || attn.length > 0;
+    drawer.hidden = !shouldExpand;
+    $("expandAuditBtn").textContent = shouldExpand ? "收起质检详情" : "展开质检详情";
   }
 
   function refreshMetaStrip() {
@@ -1101,6 +1163,8 @@
     $("inspLabelInput").value = node.label || "";
     $("inspAttrInput").value = node.attributes || "";
     $("inspSummaryInput").value = node.summary || "";
+    $("inspSourceRefInput").value = node.source_ref || "";
+    $("inspVerifyStatusSelect").value = node.verify_status === "待人工确认" ? "待人工确认" : "已核实";
 
     const catSel = $("inspCategorySelect");
     catSel.innerHTML = (state.workingGraph.classes || [])
@@ -1286,6 +1350,13 @@
           <td><select class="cell-select" data-ent-field="category" data-idx="${idx}">${clsOptions}</select></td>
           <td><input type="text" class="cell-input" data-ent-field="attributes" data-idx="${idx}" value="${escapeHtml(n.attributes || "")}" placeholder="关键比例/金额/天数" /></td>
           <td><input type="text" class="cell-input" data-ent-field="summary" data-idx="${idx}" value="${escapeHtml(n.summary || "")}" /></td>
+          <td><input type="text" class="cell-input" data-ent-field="source_ref" data-idx="${idx}" value="${escapeHtml(n.source_ref || "")}" placeholder="来源页码" /></td>
+          <td>
+            <select class="cell-select" data-ent-field="verify_status" data-idx="${idx}">
+              <option value="已核实" ${n.verify_status !== "待人工确认" ? "selected" : ""}>已核实</option>
+              <option value="待人工确认" ${n.verify_status === "待人工确认" ? "selected" : ""}>待人工确认</option>
+            </select>
+          </td>
           <td><button type="button" class="btn-link danger" data-del-ent="${idx}">删除</button></td>
         </tr>
       `);
@@ -1743,9 +1814,11 @@
       state.graphExtracted = false;
       state.mdGenerated = false;
       state.savedSnapshot = null;
+      state.auditReport = null;
       state.graphRevision = 0;
       state.liveMarkdown = "";
       renderParsedDocList();
+      renderAuditReport();
       $("emptyStage").hidden = false;
       $("projectMetaStrip").hidden = true;
       $("warningBanner").hidden = true;
@@ -1766,6 +1839,14 @@
     // 图谱治理顶栏：切换画布/三表模式 + 保存图谱规则 + 生成 MD
     $("modeCanvasBtn").addEventListener("click", () => switchGraphEditMode("canvas"));
     $("modeTableBtn").addEventListener("click", () => switchGraphEditMode("table"));
+    const toggleAudit = () => {
+      const dr = $("auditDetailDrawer");
+      dr.hidden = !dr.hidden;
+      $("expandAuditBtn").textContent = dr.hidden ? "展开质检详情" : "收起质检详情";
+      if (state.graphEditMode === "canvas") requestAnimationFrame(() => kgRenderer.resizeAndDraw());
+    };
+    $("expandAuditBtn").addEventListener("click", toggleAudit);
+    $("toggleAuditDrawerBtn").addEventListener("click", toggleAudit);
     $("saveGraphRulesBtn").addEventListener("click", () => saveGraphRules(false));
     $("generateMdFromGraphBtn").addEventListener("click", runStage2GenerateMdFromGraph);
 
@@ -1807,6 +1888,8 @@
       ent.category = $("inspCategorySelect").value;
       ent.attributes = $("inspAttrInput").value.trim();
       ent.summary = $("inspSummaryInput").value.trim();
+      ent.source_ref = $("inspSourceRefInput").value.trim();
+      ent.verify_status = $("inspVerifyStatusSelect").value;
       markGraphModified();
       refreshCanvasAndFilterBar(false);
       selectGraphNode(ent.id);

@@ -2033,3 +2033,118 @@ body {
   white-space: pre-wrap;
   color: var(--ink-secondary);
 }
+
+
+/* ==========================================================================
+   新增：交叉审计与准确度质检条 + 三栏审计抽屉样式
+   ========================================================================== */
+
+.audit-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 16px;
+  background: #F1F8F7;
+  border-bottom: 1px solid #C8E2DF;
+  font-size: 12.5px;
+  flex-shrink: 0;
+}
+
+.audit-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.audit-score-pill {
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: var(--accent-clinical);
+  color: #FFFFFF;
+  font-weight: 650;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.audit-pass-summary {
+  color: var(--ink-secondary);
+}
+
+.audit-drawer {
+  background: #F8FBFA;
+  border-bottom: 1px solid var(--border-strong);
+  padding: 12px 16px;
+  max-height: 270px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.audit-drawer-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr 1fr;
+  gap: 12px;
+}
+
+.audit-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.audit-card-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--accent-clinical);
+  margin-bottom: 7px;
+}
+
+.audit-card-title.warn {
+  color: var(--accent-amber);
+}
+
+.audit-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+  overflow-y: auto;
+  max-height: 195px;
+}
+
+.audit-list li {
+  margin-bottom: 5px;
+}
+
+.audit-metrics-wrap {
+  overflow: auto;
+  max-height: 195px;
+}
+
+.audit-metrics-wrap .data-table {
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.status-badge-ok {
+  color: var(--accent-clinical);
+  font-weight: 600;
+}
+
+.status-badge-warn {
+  color: var(--accent-amber);
+  font-weight: 600;
+}
+
+@media (max-width: 1120px) {
+  .audit-drawer-grid {
+    grid-template-columns: 1fr;
+  }
+}
