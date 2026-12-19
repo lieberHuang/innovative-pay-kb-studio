@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>单药品创新支付 · 类-实体-关系知识提取与 Agent 验证工作台</title>
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=20261219-2" />
 </head>
 <body>
   <!-- 顶部四步可控流水线导航栏 -->
@@ -102,14 +102,16 @@
             type="file"
             id="fileUploadInput"
             multiple
-            accept=".pdf,.docx,.doc,.xlsx,.xls,.csv,.tsv,.md,.txt"
-            hidden
+            accept=".pdf,.docx,.doc,.rtf,.xlsx,.xlsm,.xls,.csv,.tsv,.md,.txt"
+            aria-labelledby="uploadLabel"
+            aria-describedby="uploadFormats"
           />
-          <div class="dropzone-title">点击选择或拖拽多格式资料至此</div>
-          <div class="dropzone-meta">支持 .pdf · .docx/.doc · .xlsx/.xls · .csv · .md（自动还原表格结构）</div>
+          <span class="dropzone-title" id="uploadLabel">点击选择或拖拽多格式资料至此</span>
+          <span class="dropzone-meta" id="uploadFormats">支持 PDF、Word、Excel、CSV、TSV、Markdown、TXT，单文件小于 32 MB</span>
         </label>
 
-        <ul class="parsed-file-list" id="parsedFileList" aria-live="polite"></ul>
+        <p class="upload-status" id="uploadStatus" role="status" hidden></p>
+        <ul class="parsed-file-list" id="parsedFileList" aria-label="项目文件与解析状态"></ul>
       </div>
 
       <div class="dock-footer">
@@ -758,6 +760,6 @@
   <div class="toast" id="appToast" hidden></div>
 
   <script src="./history.js"></script>
-  <script src="./app.js"></script>
+  <script src="./app.js?v=20261219-2"></script>
 </body>
 </html>

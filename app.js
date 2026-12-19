@@ -16,6 +16,8 @@
 
   const state = {
     parsedDocs: [],
+    uploadItems: [],
+    uploading: false,
     graphExtracted: false,
     mdGenerated: false,
 
@@ -330,6 +332,8 @@
     $("priorNotesInput").value = inputs.prior_notes;
     $("priorCharCount").textContent = `${inputs.prior_notes.length} 字`;
     state.parsedDocs = inputs.parsed_docs.slice();
+    state.uploadItems = [];
+    setUploadStatus("");
     renderParsedDocList();
   }
 
@@ -459,6 +463,18 @@
     $("docCountBadge").textContent = `${state.parsedDocs.length} 份文档`;
     listEl.innerHTML = "";
 
+    for (const item of state.uploadItems) {
+      if (item.status === "done") continue;
+      const failed = item.status === "failed";
+      const li = document.createElement("li");
+      li.className = failed ? "parsed-file-item file-upload-error" : "parsed-file-item";
+      const name = escapeHtml(item.file.name);
+      const status = failed ? `解析失败：${item.error}` : item.status === "parsing" ? "正在上传并解析…" : "等待解析";
+      li.innerHTML = `<div class="file-item-name" title="${name}">${name}</div>
+        <div class="file-item-stats">${escapeHtml(status)}</div>`;
+      listEl.append(li);
+    }
+
     state.parsedDocs.forEach((doc, idx) => {
       const li = document.createElement("li");
       li.className = "parsed-file-item";
@@ -471,7 +487,7 @@
           <button type="button" class="btn-link muted" data-remove-idx="${idx}">移除</button>
         </div>
         <div class="file-item-stats">
-          <span>${escapeHtml(doc.unit_label || "-")} · 表格 ${doc.table_count || 0} 张 · ${doc.char_count || 0} 字</span>
+          <span>${escapeHtml(doc.unit_label || "-")} · 表格 ${doc.table_count || 0} 张 · ${doc.char_count ? `${doc.char_count} 字` : "未提取到文字"}</span>
           <button type="button" class="btn-link" data-preview-idx="${idx}">抽检原文</button>
         </div>
       `;
@@ -497,31 +513,89 @@
     });
   }
 
+  function setUploadStatus(message) {
+    const status = $("uploadStatus");
+    status.textContent = message;
+    status.hidden = !message;
+  }
+
+  async function parseUploadedFile(file) {
+    const extension = file.name.toLowerCase().match(/\.[^.]+$/)?.[0];
+    if (!$("fileUploadInput").accept.split(",").includes(extension)) {
+      throw new Error("此格式暂不支持");
+    }
+    if (!file.size) throw new Error("文件为空，请检查原文件");
+    if (file.size >= 32 * 1024 * 1024) throw new Error("文件达到 32 MB 上限，请拆分或压缩后重试");
+
+    const formData = new FormData();
+    formData.append("files", file, file.name);
+    let resp;
+    try {
+      resp = await fetch(resolveApiUrl("./api/parse"), { method: "POST", body: formData });
+    } catch (_) {
+      throw new Error("无法连接解析服务，请稍后重新上传");
+    }
+    if (resp.status === 413) throw new Error("文件超过服务上传上限，请拆分后重试");
+    if (resp.status === 504) throw new Error("解析超时，请尝试拆分文件后重试");
+    const data = await resp.json().catch(() => null);
+    if (data?.error?.includes("File is not a zip file")) {
+      throw new Error("文件无法读取，请确认文件格式正确且原文件可正常打开");
+    }
+    if (!resp.ok || !data?.ok) {
+      throw new Error(data?.error || `解析服务返回 HTTP ${resp.status}`);
+    }
+    if (!data.parsed_docs?.[0]) throw new Error("未收到文件解析结果");
+    return data.parsed_docs[0];
+  }
+
   async function handleFilesSelected(fileList) {
     const files = Array.from(fileList || []);
-    if (!files.length || !canChangeWorkspace()) return;
-    const inputs = readProjectInputs();
-    const formData = new FormData();
-    files.forEach((f) => formData.append("files", f, f.name));
-    state.pipelineBusy = true;
-    showToast(`正在解析 ${files.length} 份资料及内嵌表格...`);
-    try {
-      const resp = await fetch(resolveApiUrl("./api/parse"), { method: "POST", body: formData });
-      const data = await resp.json();
-      if (!data.ok) throw new Error(data.error || "解析失败");
-      const documents = data.parsed_docs || [];
-      if (!documents.length) throw new Error("未收到文档解析结果");
-      documents.forEach((newDoc) => {
-        const idx = state.parsedDocs.findIndex((d) => d.filename === newDoc.filename);
-        if (idx >= 0) state.parsedDocs[idx] = newDoc;
-        else state.parsedDocs.push(newDoc);
-      });
+    if (!files.length) return;
+    const selected = files.map((file) => ({ file, status: "waiting" }));
+    if (state.uploading) {
+      state.uploadItems.push(...selected);
       renderParsedDocList();
-      showToast(`已解析 ${documents.length} 份项目资料`);
-      await saveHistory("document", { inputs: { ...inputs, parsed_docs: documents } });
-    } catch (err) {
-      showToast(`解析失败：${err.message}`);
+      return;
+    }
+    if (workspaceIsBusy()) {
+      setUploadStatus("当前任务正在运行，本次文件尚未上传。请等待任务完成后重新选择。");
+      return;
+    }
+
+    const inputs = readProjectInputs();
+    const documents = new Map();
+    let processed = 0;
+    let failed = 0;
+    state.uploadItems = selected;
+    state.uploading = true;
+    state.pipelineBusy = true;
+    try {
+      for (const item of state.uploadItems) {
+        item.status = "parsing";
+        setUploadStatus(`正在解析文件（${processed}/${state.uploadItems.length} 已处理）`);
+        renderParsedDocList();
+        try {
+          const doc = await parseUploadedFile(item.file);
+          const idx = state.parsedDocs.findIndex((existing) => existing.filename === doc.filename);
+          if (idx >= 0) state.parsedDocs[idx] = doc;
+          else state.parsedDocs.push(doc);
+          documents.set(doc.filename, doc);
+          item.status = "done";
+        } catch (err) {
+          item.error = err.message;
+          item.status = "failed";
+          failed++;
+        }
+        processed++;
+        renderParsedDocList();
+      }
+      const summary = `已解析 ${processed - failed} 份${failed ? `，${failed} 份失败。请查看对应文件的原因。` : "文件。"}`;
+      setUploadStatus(summary);
+      if (documents.size) {
+        saveHistory("document", { inputs: { ...inputs, parsed_docs: [...documents.values()] } });
+      }
     } finally {
+      state.uploading = false;
       state.pipelineBusy = false;
     }
   }

@@ -297,6 +297,7 @@ body {
 /* 上传拖拽区 */
 .upload-dropzone {
   display: block;
+  position: relative;
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--bg-canvas);
@@ -307,21 +308,49 @@ body {
 }
 
 .upload-dropzone:hover,
+.upload-dropzone:focus-within,
 .upload-dropzone.dragover {
   border-color: var(--accent-clinical);
   background: var(--accent-clinical-soft);
 }
 
+.upload-dropzone input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
 .dropzone-title {
+  display: block;
   font-size: 13px;
   font-weight: 600;
   color: var(--ink-primary);
 }
 
 .dropzone-meta {
+  display: block;
   margin-top: 3px;
   font-size: 11.5px;
   color: var(--ink-muted);
+}
+
+.upload-status {
+  margin: 8px 0 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.file-upload-error {
+  border-color: #EED5B0;
+  background: #FFF8ED;
+}
+
+.file-upload-error .file-item-stats {
+  color: #854C08;
+  overflow-wrap: anywhere;
 }
 
 .parsed-file-list {
