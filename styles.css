@@ -71,9 +71,14 @@ body {
   min-width: 0;
 }
 
+.brand-block > div:last-child {
+  min-width: 0;
+}
+
 .brand-mark {
   width: 34px;
   height: 34px;
+  flex-shrink: 0;
   border-radius: var(--radius-sm);
   background: var(--accent-clinical);
   color: #FFFFFF;
@@ -1449,6 +1454,124 @@ body {
   border-top: 1px solid var(--border-hairline);
 }
 
+.agent-mode-bar,
+.graph-qa-examples {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+}
+
+.agent-mode-context,
+.graph-qa-check {
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.agent-mode-panel {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
+.graph-qa-stream .msg-agent-card {
+  max-width: 960px;
+}
+
+.graph-qa-evidence {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.graph-qa-evidence li {
+  padding: 7px 9px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  overflow-wrap: anywhere;
+}
+
+.graph-qa-evidence button {
+  text-align: left;
+  white-space: normal;
+}
+
+.graph-qa-evidence p {
+  margin: 4px 0 0;
+}
+
+.graph-qa-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.graph-qa-fields {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 4px 12px;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.graph-qa-fields input {
+  grid-row: 2;
+}
+
+.graph-evidence-banner {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 5px 10px;
+  border: 1px solid #EED5B0;
+  border-radius: var(--radius-sm);
+  background: #FFF8ED;
+  color: #854C08;
+  font-size: 12px;
+}
+
+@media (max-width: 780px) {
+  .workspace-header,
+  .workspace-tabs {
+    flex-wrap: wrap;
+  }
+
+  .workspace-header {
+    row-gap: 8px;
+    padding-block: 8px;
+  }
+
+  .graph-qa-form {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .graph-qa-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .graph-qa-fields input {
+    grid-row: auto;
+  }
+}
+
 /* ==========================================================================
    通用 Markdown 渲染排版与临床表格样式
    ========================================================================== */
@@ -1640,6 +1763,76 @@ body {
   gap: 8px;
   padding: 12px 18px;
   border-top: 1px solid var(--border-hairline);
+}
+
+.history-dialog {
+  width: calc(100% - 32px);
+  padding: 0;
+  color: var(--ink-primary);
+}
+
+.history-dialog:not([open]) {
+  display: none;
+}
+
+.history-dialog::backdrop {
+  background: rgba(16, 35, 42, 0.45);
+}
+
+.history-filter,
+.history-record-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.history-filter select {
+  width: auto;
+}
+
+.history-status {
+  margin: 10px 0 0;
+  color: var(--ink-secondary);
+}
+
+.history-status:empty {
+  display: none;
+}
+
+.history-list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-record {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border-hairline);
+  overflow-wrap: anywhere;
+}
+
+.history-record-summary {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.history-record-meta {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+@media (max-width: 780px) {
+  .topbar,
+  .topbar-actions,
+  .md-actions {
+    flex-wrap: wrap;
+  }
 }
 
 .doc-preview-meta {

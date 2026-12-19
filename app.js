@@ -26,9 +26,16 @@
     isGraphDirty: false,
     graphRevision: 0,
 
+    pipelineBusy: false,
+    graphEngine: "",
+    graphWarning: "",
+    knowledgeSource: null,
     wikiSections: [],
     liveMarkdown: "",
     testCases: [],
+    agentMode: "graph",
+    graphQaEpoch: 0,
+    graphEvidence: null,
 
     activeTab: "graph",
     graphEditMode: "canvas", // 'canvas' | 'table'
@@ -303,6 +310,139 @@
     }
   }
 
+  function readProjectInputs() {
+    return {
+      project_context: {
+        project_name: $("projectNameInput").value.trim(),
+        drug_name: $("drugNameInput").value.trim(),
+        payment_model: $("paymentModelInput").value.trim(),
+      },
+      prior_notes: $("priorNotesInput").value,
+      parsed_docs: state.parsedDocs.slice(),
+    };
+  }
+
+  function applyProjectInputs(inputs) {
+    const context = inputs.project_context;
+    $("projectNameInput").value = context.project_name || "";
+    $("drugNameInput").value = context.drug_name || "";
+    $("paymentModelInput").value = context.payment_model || "";
+    $("priorNotesInput").value = inputs.prior_notes;
+    $("priorCharCount").textContent = `${inputs.prior_notes.length} 字`;
+    state.parsedDocs = inputs.parsed_docs.slice();
+    renderParsedDocList();
+  }
+
+  function workspaceIsBusy() {
+    return state.pipelineBusy || $("runAllTestsBtn").disabled || $("sendAgentQuestionBtn").disabled ||
+      $("sendGraphQaBtn").disabled ||
+      state.testCases.some((test) => test.status === "running");
+  }
+
+  function canChangeWorkspace() {
+    if (!workspaceIsBusy()) return true;
+    showToast("请等待当前任务完成");
+    return false;
+  }
+
+  const historyLabels = { document: "文档解析", graph: "知识图谱", knowledge: "Markdown 知识库" };
+  const historyDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
+  let historyRenderId = 0;
+
+  async function saveHistory(type, snapshot, label = historyLabels[type]) {
+    const { inputs, graph, knowledge } = snapshot;
+    const docNames = inputs.parsed_docs.map((doc) => doc.filename);
+    const title = graph?.meta.project_name || inputs.project_context.project_name ||
+      inputs.project_context.drug_name || docNames[0] || "未命名项目";
+    const details = [`${docNames.length} 份文档`];
+    if (graph) details.push(`${graph.knowledge_graph.nodes.length} 个实体`);
+    if (graph?.revision) details.push(`规则 v${graph.revision}`);
+    if (knowledge) details.push(`${knowledge.comprehensive_markdown.length.toLocaleString()} 字`);
+    try {
+      await workbenchHistory.add({
+        type, title, label, docNames, details, createdAt: Date.now(),
+      }, snapshot);
+      if ($("historyDialog").open) renderHistory();
+      return true;
+    } catch (err) {
+      showToast("历史记录保存失败，请检查浏览器存储空间或权限");
+      if ($("historyDialog").open) $("historyStatus").textContent = "历史记录保存失败";
+      return false;
+    }
+  }
+
+  async function renderHistory() {
+    const renderId = ++historyRenderId;
+    const list = $("historyList");
+    const status = $("historyStatus");
+    const filter = $("historyTypeFilter").value;
+    status.textContent = "正在读取历史记录…";
+    list.replaceChildren();
+    try {
+      const records = (await workbenchHistory.list()).reverse();
+      if (renderId !== historyRenderId) return;
+      const visible = records.filter((record) => filter === "all" || record.type === filter);
+      status.textContent = visible.length ? `共 ${visible.length} 条记录` : "暂无此类历史记录";
+      for (const record of visible) {
+        const item = document.createElement("li");
+        item.className = "history-record";
+        item.innerHTML = `
+          <div class="history-record-summary">
+            <strong>${escapeHtml(record.title)}</strong>
+            <p class="history-record-meta">${escapeHtml([record.label, historyDate.format(record.createdAt), ...record.details].join(" · "))}</p>
+            <p class="history-record-meta" ${record.docNames.length ? "" : "hidden"}>${escapeHtml(record.docNames.join("、"))}</p>
+          </div>
+          <div class="history-record-actions">
+            <button type="button" class="btn btn-secondary btn-xs">恢复到工作台</button>
+            <button type="button" class="btn-link danger">删除</button>
+          </div>
+        `;
+        const [restore, remove] = item.querySelectorAll("button");
+        restore.addEventListener("click", () => restoreHistory(record.id));
+        remove.addEventListener("click", async () => {
+          if (!window.confirm(`删除「${record.title}」的这条历史记录？`)) return;
+          try {
+            await workbenchHistory.remove(record.id);
+            renderHistory();
+          } catch (_) {
+            status.textContent = "历史记录删除失败";
+          }
+        });
+        list.append(item);
+      }
+    } catch (_) {
+      if (renderId === historyRenderId) status.textContent = "无法读取历史记录，请检查浏览器存储权限";
+    }
+  }
+
+  async function restoreHistory(id) {
+    const status = $("historyStatus");
+    if (workspaceIsBusy()) {
+      status.textContent = "请等待当前任务完成后再恢复记录";
+      return;
+    }
+    try {
+      const snapshot = await workbenchHistory.get(id);
+      if (!snapshot) {
+        status.textContent = "这条历史记录已删除";
+        return;
+      }
+      if (!$("historyDialog").open) return;
+      const inputs = readProjectInputs();
+      const hasWork = state.graphExtracted || inputs.parsed_docs.length || inputs.prior_notes.trim() ||
+        Object.values(inputs.project_context).some(Boolean);
+      if (hasWork && !window.confirm("恢复这条记录会替换当前工作台内容。继续恢复？")) return;
+      clearWorkbenchResults();
+      applyProjectInputs(snapshot.inputs);
+      if (snapshot.graph) applyGraphResult(snapshot.graph);
+      if (snapshot.knowledge) applyKnowledgeResult(snapshot);
+      $("historyDialog").close();
+      showToast("已恢复历史记录");
+    } catch (_) {
+      status.textContent = "恢复历史记录失败";
+    }
+  }
+
   // ==========================================================================
   // 文档上传与解析管理
   // ==========================================================================
@@ -359,55 +499,110 @@
 
   async function handleFilesSelected(fileList) {
     const files = Array.from(fileList || []);
-    if (!files.length) return;
+    if (!files.length || !canChangeWorkspace()) return;
+    const inputs = readProjectInputs();
     const formData = new FormData();
     files.forEach((f) => formData.append("files", f, f.name));
+    state.pipelineBusy = true;
     showToast(`正在解析 ${files.length} 份资料及内嵌表格...`);
     try {
       const resp = await fetch(resolveApiUrl("./api/parse"), { method: "POST", body: formData });
       const data = await resp.json();
       if (!data.ok) throw new Error(data.error || "解析失败");
-      (data.parsed_docs || []).forEach((newDoc) => {
+      const documents = data.parsed_docs || [];
+      if (!documents.length) throw new Error("未收到文档解析结果");
+      documents.forEach((newDoc) => {
         const idx = state.parsedDocs.findIndex((d) => d.filename === newDoc.filename);
         if (idx >= 0) state.parsedDocs[idx] = newDoc;
         else state.parsedDocs.push(newDoc);
       });
       renderParsedDocList();
-      showToast(`已解析 ${files.length} 份项目资料`);
+      showToast(`已解析 ${documents.length} 份项目资料`);
+      await saveHistory("document", { inputs: { ...inputs, parsed_docs: documents } });
     } catch (err) {
       showToast(`解析失败：${err.message}`);
+    } finally {
+      state.pipelineBusy = false;
     }
   }
 
   async function loadSamplePack(autoExtractGraph = false) {
+    if (!canChangeWorkspace()) return;
+    state.pipelineBusy = true;
     showToast("正在加载真实 PDF + DOCX + XLS + XLSX 创新支付样例资料...");
     try {
       const resp = await fetch(resolveApiUrl("./api/sample-pack"));
       const data = await resp.json();
       if (!data.ok) throw new Error(data.error || "加载样例失败");
-      const ctx = data.project_context || {};
-      $("projectNameInput").value = ctx.project_name || "";
-      $("drugNameInput").value = ctx.drug_name || "";
-      $("paymentModelInput").value = ctx.payment_model || "";
-      $("priorNotesInput").value = data.prior_notes || "";
-      $("priorCharCount").textContent = `${($("priorNotesInput").value || "").length} 字`;
-      state.parsedDocs = data.parsed_docs || [];
-      renderParsedDocList();
+      const inputs = {
+        project_context: data.project_context || {},
+        prior_notes: data.prior_notes || "",
+        parsed_docs: data.parsed_docs || [],
+      };
+      applyProjectInputs(inputs);
       showToast(`已载入 ${state.parsedDocs.length} 份多格式样例文件`);
-      if (autoExtractGraph) {
-        await runStage1ExtractGraph();
-      }
+      if (inputs.parsed_docs.length) await saveHistory("document", { inputs }, "文档解析（样例包）");
     } catch (err) {
       showToast(`样例加载失败：${err.message}`);
+      return;
+    } finally {
+      state.pipelineBusy = false;
     }
+    if (autoExtractGraph) await runStage1ExtractGraph();
   }
 
   // ==========================================================================
   // 阶段 1：从上传项目资料提取「类 - 实体 - 关系」草稿
   // ==========================================================================
+  let progressHideTimer;
+
+  function showResultWarning(warning) {
+    $("warningBanner").textContent = warning || "";
+    $("warningBanner").hidden = !warning;
+  }
+
+  function applyGraphResult(graph) {
+    state.graphExtracted = true;
+    state.workingMeta = deepClone(graph.meta);
+    state.workingGraph = deepClone(graph.knowledge_graph);
+    state.auditReport = graph.audit_report || null;
+    state.graphEngine = graph.engine || "";
+    state.graphWarning = graph.warning || "";
+    state.graphRevision = graph.revision || 0;
+    state.savedSnapshot = graph.revision ? {
+      revision: graph.revision,
+      meta: graph.meta,
+      knowledge_graph: graph.knowledge_graph,
+    } : null;
+    state.isGraphDirty = !state.savedSnapshot;
+    state.selectedCategory = "ALL";
+    state.graphSearch = "";
+    $("graphSearchInput").value = "";
+    $("graphQaQuestion").value = "";
+    $("graphQaExpected").value = "";
+    clearInspector();
+    resetGraphQa();
+    setAgentMode("graph");
+
+    $("emptyStage").hidden = true;
+    $("projectMetaStrip").hidden = false;
+    $("dockGenerateMdBtn").disabled = false;
+    showResultWarning(state.graphWarning);
+    $("metaEngineNote").textContent = `图谱引擎：${state.graphEngine || "-"}`;
+    $("stepPill1").classList.add("done");
+    $("stepPill2").classList.toggle("done", Boolean(graph.revision));
+    refreshMetaStrip();
+    refreshGovernanceBar();
+    renderAuditReport();
+    populateMetaEditorFields();
+    switchTab("graph");
+    refreshAllGraphViews(true);
+  }
+
   async function runStage1ExtractGraph() {
-    const priorNotes = $("priorNotesInput").value || "";
-    if (!priorNotes.trim() && state.parsedDocs.length === 0) {
+    if (!canChangeWorkspace()) return;
+    const inputs = readProjectInputs();
+    if (!inputs.prior_notes.trim() && inputs.parsed_docs.length === 0) {
       showToast("请先输入补充口径，或上传至少一份项目资料（PDF/Word/Excel）");
       return;
     }
@@ -417,6 +612,8 @@
     const progFill = $("extractProgressFill");
     const progText = $("extractProgressText");
 
+    state.pipelineBusy = true;
+    clearTimeout(progressHideTimer);
     btn.disabled = true;
     progBox.hidden = false;
     progFill.style.width = "22%";
@@ -437,13 +634,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          project_context: {
-            project_name: $("projectNameInput").value.trim(),
-            drug_name: $("drugNameInput").value.trim(),
-            payment_model: $("paymentModelInput").value.trim(),
-          },
-          prior_notes: priorNotes,
-          parsed_docs: state.parsedDocs,
+          ...inputs,
           llm_config: state.llmConfig,
         }),
       });
@@ -453,49 +644,31 @@
       clearTimeout(t1);
       clearTimeout(t2);
       progFill.style.width = "100%";
-      progText.textContent = "两轮提取与交叉审计完成！请查看审计报告并校准保存规则。";
+      const completedMessage = data.warning
+        ? "图谱已生成，请查看引擎提示并人工复核规则。"
+        : "图谱提取已完成，请审阅并保存规则。";
+      progText.textContent = completedMessage;
 
-      state.graphExtracted = true;
-      state.workingMeta = deepClone(data.meta || {});
-      state.workingGraph = deepClone(data.knowledge_graph || { classes: [], nodes: [], edges: [] });
-      state.auditReport = data.audit_report || null;
-      state.savedSnapshot = null;
-      state.graphRevision = 0;
-      state.isGraphDirty = true;
-      state.selectedCategory = "ALL";
-      state.graphSearch = "";
-      $("graphSearchInput").value = "";
-
-      $("emptyStage").hidden = true;
-      $("projectMetaStrip").hidden = false;
-      $("dockGenerateMdBtn").disabled = false;
-
-      const warnBanner = $("warningBanner");
-      if (data.warning) {
-        warnBanner.textContent = data.warning;
-        warnBanner.hidden = false;
-      } else {
-        warnBanner.hidden = true;
-      }
-
-      $("metaEngineNote").textContent = `图谱引擎：${data.engine || "-"}`;
-      $("stepPill1").classList.add("done");
-
-      refreshMetaStrip();
-      refreshGovernanceBar();
-      renderAuditReport();
-      populateMetaEditorFields();
-      refreshAllGraphViews(true);
-      switchTab("graph");
-      showToast("已完成两轮原子化提取与交叉审计，可展开查看质检详情");
+      const graph = {
+        meta: data.meta || {},
+        knowledge_graph: data.knowledge_graph || { classes: [], nodes: [], edges: [] },
+        audit_report: data.audit_report,
+        engine: data.engine,
+        warning: data.warning,
+      };
+      clearKnowledgeResult();
+      applyGraphResult(graph);
+      showToast(completedMessage);
+      await saveHistory("graph", { inputs, graph }, "图谱提取");
     } catch (err) {
       clearTimeout(t1);
       clearTimeout(t2);
       showToast(`提取失败：${err.message}`);
       progText.textContent = `提取异常：${err.message}`;
     } finally {
+      state.pipelineBusy = false;
       btn.disabled = false;
-      setTimeout(() => {
+      progressHideTimer = setTimeout(() => {
         progBox.hidden = true;
       }, 1400);
     }
@@ -506,6 +679,7 @@
   // ==========================================================================
   function markGraphModified() {
     state.isGraphDirty = true;
+    resetGraphQa("图谱已更新。可以重新运行测试，核验当前规则。");
     refreshGovernanceBar();
     $("mermaidSourcePre").textContent = computeMermaid(state.workingGraph.nodes, state.workingGraph.edges);
   }
@@ -594,7 +768,7 @@
   }
 
   function saveGraphRules(silent = false) {
-    if (!state.graphExtracted) return false;
+    if (!state.graphExtracted || (!silent && !canChangeWorkspace())) return false;
     collectMetaEditorFields();
 
     // 清理指向已删除节点的悬挂关系
@@ -613,15 +787,89 @@
 
     refreshMetaStrip();
     refreshGovernanceBar();
+    refreshGraphQaContext();
     $("stepPill2").classList.add("done");
 
     if (!silent) {
       showToast(`已保存「类 - 实体 - 关系」为权威规则 v${state.graphRevision}！点击右侧按钮即可生成 MD 文档`);
+      saveHistory("graph", { inputs: readProjectInputs(), graph: currentSavedGraph() }, "图谱校准");
     }
     return true;
   }
 
+  function currentSavedGraph() {
+    return {
+      ...state.savedSnapshot,
+      audit_report: state.auditReport,
+      engine: state.graphEngine,
+      warning: state.graphWarning,
+    };
+  }
+
+  function clearKnowledgeResult() {
+    state.mdGenerated = false;
+    state.knowledgeSource = null;
+    state.wikiSections = [];
+    state.liveMarkdown = "";
+    state.testCases = [];
+    $("comprehensiveMdEditor").value = "";
+    ["wikiTocList", "wikiReader", "comprehensiveMdPreview", "testCaseList"].forEach((id) => $(id).replaceChildren());
+    $("agentChatStream").innerHTML = '<div class="chat-empty-hint">输入问题，验证当前综合 Markdown 知识库。</div>';
+    $("copyMdQuickBtn").disabled = true;
+    $("downloadMdQuickBtn").disabled = true;
+    $("wikiCountBadge").textContent = "待生成";
+    $("mdSizeBadge").textContent = "待生成";
+    $("testPassBadge").textContent = "未测试";
+    $("testPassBadge").hidden = true;
+    $("stepPill3").classList.remove("done");
+    $("stepPill4").classList.remove("done");
+  }
+
+  function clearWorkbenchResults() {
+    clearKnowledgeResult();
+    state.graphExtracted = false;
+    state.savedSnapshot = null;
+    state.auditReport = null;
+    state.graphRevision = 0;
+    state.workingMeta = {};
+    state.workingGraph = { classes: [], nodes: [], edges: [] };
+    $("graphQaQuestion").value = "";
+    $("graphQaExpected").value = "";
+    resetGraphQa();
+    renderAuditReport();
+    $("emptyStage").hidden = false;
+    $("projectMetaStrip").hidden = true;
+    showResultWarning("");
+    ["panelGraph", "panelWiki", "panelMarkdown", "panelAgent"].forEach((id) => $(id).hidden = true);
+    $("dockGenerateMdBtn").disabled = true;
+    $("graphCountBadge").textContent = "待提取";
+    $("stepPill1").classList.remove("done");
+    $("stepPill2").classList.remove("done");
+    switchTab("graph");
+  }
+
+  function applyKnowledgeResult({ inputs, graph, knowledge }) {
+    clearKnowledgeResult();
+    state.mdGenerated = true;
+    $("testPassBadge").hidden = false;
+    setAgentMode("markdown");
+    state.knowledgeSource = { inputs, graph, engine: knowledge.engine, warning: knowledge.warning };
+    state.wikiSections = knowledge.wiki_sections || [];
+    state.testCases = (knowledge.test_suite || []).map((test) => ({ ...test, status: "idle", result: null }));
+    showResultWarning(knowledge.warning);
+    $("metaEngineNote").textContent = `MD 生成引擎：${knowledge.engine || "-"}（基于规则 v${graph.revision}）`;
+    $("wikiCountBadge").textContent = `${state.wikiSections.length} 章节`;
+    $("copyMdQuickBtn").disabled = false;
+    $("downloadMdQuickBtn").disabled = false;
+    renderWikiView();
+    syncMarkdownEditorAndStats(knowledge.comprehensive_markdown || "");
+    renderTestSuiteList();
+    $("stepPill3").classList.add("done");
+    switchTab("markdown");
+  }
+
   async function runStage2GenerateMdFromGraph() {
+    if (!canChangeWorkspace()) return;
     if (!state.graphExtracted) {
       showToast("请先执行第一步提取「类 - 实体 - 关系」");
       return;
@@ -635,12 +883,16 @@
       showToast(`正在基于已保存图谱规则 (v${state.graphRevision}) 生成六维 Wiki 与综合 Markdown...`);
     }
 
+    const graph = currentSavedGraph();
+    const inputs = readProjectInputs();
     const genBtn = $("generateMdFromGraphBtn");
     const dockGenBtn = $("dockGenerateMdBtn");
     const progBox = $("extractProgressBox");
     const progFill = $("extractProgressFill");
     const progText = $("extractProgressText");
 
+    state.pipelineBusy = true;
+    clearTimeout(progressHideTimer);
     genBtn.disabled = true;
     dockGenBtn.disabled = true;
     progBox.hidden = false;
@@ -657,11 +909,11 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          meta: state.savedSnapshot.meta,
-          knowledge_graph: state.savedSnapshot.knowledge_graph,
-          prior_notes: $("priorNotesInput").value || "",
-          parsed_docs: state.parsedDocs,
-          graph_revision: state.savedSnapshot.revision,
+          meta: graph.meta,
+          knowledge_graph: graph.knowledge_graph,
+          prior_notes: inputs.prior_notes,
+          parsed_docs: inputs.parsed_docs,
+          graph_revision: graph.revision,
           llm_config: state.llmConfig,
         }),
       });
@@ -670,46 +922,27 @@
 
       clearTimeout(t1);
       progFill.style.width = "100%";
-      progText.textContent = `综合 Markdown 文档生成完毕（严格受图谱规则 v${state.savedSnapshot.revision} 约束）！`;
-
-      state.mdGenerated = true;
-      state.wikiSections = data.wiki_sections || [];
-      state.liveMarkdown = data.comprehensive_markdown || "";
-      state.testCases = (data.test_suite || []).map((tc) => ({
-        ...tc,
-        status: "idle",
-        result: null,
-      }));
-
-      const warnBanner = $("warningBanner");
-      if (data.warning) {
-        warnBanner.textContent = data.warning;
-        warnBanner.hidden = false;
-      } else {
-        warnBanner.hidden = true;
-      }
-
-      $("metaEngineNote").textContent = `MD 生成引擎：${data.engine || "-"}（基于规则 v${state.savedSnapshot.revision}）`;
-      $("wikiCountBadge").textContent = `${state.wikiSections.length} 章节`;
-      $("testPassBadge").textContent = `0/${state.testCases.length}`;
-      $("copyMdQuickBtn").disabled = false;
-      $("downloadMdQuickBtn").disabled = false;
-
-      renderWikiView();
-      syncMarkdownEditorAndStats(state.liveMarkdown, false);
-      renderTestSuiteList();
-
-      $("stepPill3").classList.add("done");
-      switchTab("markdown");
-      showToast(`已基于图谱规则 v${state.savedSnapshot.revision} 生成综合 Markdown 知识库`);
+      progText.textContent = `综合 Markdown 文档生成完毕（严格受图谱规则 v${graph.revision} 约束）！`;
+      const knowledge = {
+        comprehensive_markdown: data.comprehensive_markdown,
+        wiki_sections: data.wiki_sections,
+        test_suite: data.test_suite,
+        engine: data.engine,
+        warning: data.warning,
+      };
+      const snapshot = { inputs, graph, knowledge };
+      applyKnowledgeResult(snapshot);
+      showToast(`已基于图谱规则 v${graph.revision} 生成综合 Markdown 知识库`);
+      await saveHistory("knowledge", snapshot);
     } catch (err) {
       clearTimeout(t1);
       showToast(`生成 MD 失败：${err.message}`);
       progText.textContent = `生成失败：${err.message}`;
     } finally {
+      state.pipelineBusy = false;
       genBtn.disabled = false;
       dockGenBtn.disabled = false;
-      setTimeout(() => {
+      progressHideTimer = setTimeout(() => {
         progBox.hidden = true;
       }, 1500);
     }
@@ -719,7 +952,7 @@
   // 视图切换管理
   // ==========================================================================
   function switchTab(tabName) {
-    if ((tabName === "wiki" || tabName === "markdown" || tabName === "agent") && !state.mdGenerated) {
+    if ((tabName === "wiki" || tabName === "markdown") && !state.mdGenerated) {
       showToast("请先审阅保存「类 - 实体 - 关系」图谱规则，并点击「基于已保存规则生成 MD 文档」");
       return;
     }
@@ -747,6 +980,7 @@
     if (tabName === "graph" && state.graphEditMode === "canvas" && state.graphExtracted) {
       requestAnimationFrame(() => kgRenderer.resizeAndDraw());
     }
+    if (tabName === "agent") setAgentMode(state.agentMode);
   }
 
   function switchGraphEditMode(mode) {
@@ -984,6 +1218,25 @@
       return true;
     },
 
+    focusEvidence(focusIds) {
+      const nodes = this.simNodes.filter((node) => focusIds.has(node.id));
+      if (!nodes.length) return;
+      const wrap = $("canvasStageWrap");
+      const w = wrap.clientWidth;
+      const h = wrap.clientHeight;
+      if (!w || !h) return;
+      const xs = nodes.map((node) => node.x);
+      const ys = nodes.map((node) => node.y);
+      const left = Math.min(...xs);
+      const right = Math.max(...xs);
+      const top = Math.min(...ys);
+      const bottom = Math.max(...ys);
+      this.scale = Math.min(1.2, w / (right - left + 140), h / (bottom - top + 140));
+      this.offsetX = (w - (left + right) * this.scale) / 2;
+      this.offsetY = (h - (top + bottom) * this.scale) / 2;
+      this.resizeAndDraw();
+    },
+
     draw() {
       const canvas = $("kgCanvas");
       const wrap = $("canvasStageWrap");
@@ -997,6 +1250,7 @@
       ctx.scale(this.scale, this.scale);
 
       const selId = state.selectedNodeId;
+      const evidence = state.graphEvidence;
       const neighborIds = new Set();
       if (selId) {
         neighborIds.add(selId);
@@ -1011,7 +1265,9 @@
         const t = e.targetNode;
         const activeEdge = !selId || e.source === selId || e.target === selId;
         const bothVisible = this.isNodeVisible(s) || this.isNodeVisible(t);
-        const alpha = !bothVisible ? 0.1 : activeEdge ? 0.88 : 0.2;
+        const cited = evidence?.edgeIds.has(e.id);
+        const alpha = !bothVisible ? 0.1 : evidence ? (cited ? 1 : 0.15) : activeEdge ? 0.88 : 0.2;
+        const edgeColor = cited ? "167, 88, 13" : activeEdge && selId ? "11, 110, 105" : "88, 112, 120";
 
         const dx = t.x - s.x;
         const dy = t.y - s.y;
@@ -1026,8 +1282,8 @@
         ctx.beginPath();
         ctx.moveTo(startX, startY);
         ctx.lineTo(endX, endY);
-        ctx.strokeStyle = activeEdge && selId ? `rgba(11, 110, 105, ${alpha})` : `rgba(88, 112, 120, ${alpha})`;
-        ctx.lineWidth = activeEdge && selId ? 1.8 : 1.1;
+        ctx.strokeStyle = `rgba(${edgeColor}, ${alpha})`;
+        ctx.lineWidth = cited ? 3 : activeEdge && selId ? 1.8 : 1.1;
         ctx.stroke();
 
         const angle = Math.atan2(dy, dx);
@@ -1036,17 +1292,17 @@
         ctx.lineTo(endX - 7 * Math.cos(angle - Math.PI / 6), endY - 7 * Math.sin(angle - Math.PI / 6));
         ctx.lineTo(endX - 7 * Math.cos(angle + Math.PI / 6), endY - 7 * Math.sin(angle + Math.PI / 6));
         ctx.closePath();
-        ctx.fillStyle = activeEdge && selId ? `rgba(11, 110, 105, ${alpha})` : `rgba(88, 112, 120, ${alpha})`;
+        ctx.fillStyle = `rgba(${edgeColor}, ${alpha})`;
         ctx.fill();
 
-        if (activeEdge && bothVisible && e.relation) {
+        if ((evidence ? cited : activeEdge) && bothVisible && e.relation) {
           const mx = (startX + endX) / 2;
           const my = (startY + endY) / 2;
           ctx.font = "11px 'PingFang SC', sans-serif";
           const tw = ctx.measureText(e.relation).width;
           ctx.fillStyle = "rgba(255,255,255,0.9)";
           ctx.fillRect(mx - tw / 2 - 4, my - 8, tw + 8, 15);
-          ctx.fillStyle = activeEdge && selId ? "#0B6E69" : "#526870";
+          ctx.fillStyle = cited ? "#854C08" : activeEdge && selId ? "#0B6E69" : "#526870";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText(e.relation, mx, my);
@@ -1056,14 +1312,15 @@
       this.simNodes.forEach((n) => {
         const clsInfo = getClassInfo(n.category);
         const visible = this.isNodeVisible(n);
-        const inFocus = !selId || neighborIds.has(n.id);
+        const cited = evidence?.nodeIds.has(n.id);
+        const inFocus = evidence ? cited : !selId || neighborIds.has(n.id);
         ctx.save();
         ctx.globalAlpha = visible && inFocus ? 1 : 0.22;
 
-        if (n.id === selId) {
+        if (n.id === selId || cited) {
           ctx.beginPath();
           ctx.arc(n.x, n.y, n.r + 6, 0, Math.PI * 2);
-          ctx.fillStyle = "rgba(11, 110, 105, 0.16)";
+          ctx.fillStyle = cited ? "rgba(233, 166, 79, 0.72)" : "rgba(11, 110, 105, 0.16)";
           ctx.fill();
         }
 
@@ -1518,7 +1775,7 @@
       .join("");
 
     $("wikiRuleVersionNote").textContent = `当前六维 Wiki 严格受已保存「类 - 实体 - 关系」规则版本 v${
-      state.savedSnapshot ? state.savedSnapshot.revision : 1
+      state.knowledgeSource.graph.revision
     } 约束生成。如需修改核心数值或关系，请返回第 1 页签调整保存后重新生成。`;
 
     tocEl.querySelectorAll("[data-sec-target]").forEach((btn) => {
@@ -1543,9 +1800,10 @@
 
     const charCount = mdContent.length;
     const estTokens = Math.round(charCount * 0.68);
-    const snapKg = (state.savedSnapshot && state.savedSnapshot.knowledge_graph) || state.workingGraph;
+    const graph = state.knowledgeSource.graph;
+    const snapKg = graph.knowledge_graph;
 
-    $("statRuleRev").textContent = `v${(state.savedSnapshot && state.savedSnapshot.revision) || 1}`;
+    $("statRuleRev").textContent = `v${graph.revision}`;
     $("statChars").textContent = charCount.toLocaleString();
     $("statTokens").textContent = estTokens.toLocaleString();
     $("statGraphTriplet").textContent = `${(snapKg.classes || []).length}/${(snapKg.nodes || []).length}/${(snapKg.edges || []).length}`;
@@ -1554,8 +1812,9 @@
 
   function downloadComprehensiveMarkdown() {
     if (!state.liveMarkdown) return;
-    const drug = (state.workingMeta && state.workingMeta.drug_brand_name) || "单药品";
-    const rev = (state.savedSnapshot && state.savedSnapshot.revision) || 1;
+    const graph = state.knowledgeSource.graph;
+    const drug = graph.meta.drug_brand_name || "单药品";
+    const rev = graph.revision;
     const safeName = `${drug.replace(/[\\/:*?"<>|]/g, "_")}_创新支付Agent知识库_v${rev}.md`;
     const blob = new Blob([state.liveMarkdown], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -1584,11 +1843,183 @@
   // ==========================================================================
   // 面板 4：单药品 Agent 自动化测试流与问答沙盒
   // ==========================================================================
+  function setAgentMode(mode) {
+    state.agentMode = mode === "markdown" && state.mdGenerated ? "markdown" : "graph";
+    const graphMode = state.agentMode === "graph";
+    $("agentGraphMode").hidden = !graphMode;
+    $("agentMarkdownMode").hidden = graphMode;
+    $("agentMarkdownModeBtn").disabled = !state.mdGenerated;
+    $("graphQaContext").hidden = !graphMode;
+    for (const [id, active] of [["agentGraphModeBtn", graphMode], ["agentMarkdownModeBtn", !graphMode]]) {
+      $(id).classList.toggle("active", active);
+      $(id).setAttribute("aria-pressed", String(active));
+    }
+    refreshGraphQaContext();
+  }
+
+  function refreshGraphQaContext() {
+    const { nodes, edges } = state.workingGraph;
+    const version = state.savedSnapshot && !state.isGraphDirty ? `规则 v${state.graphRevision}` : "当前草稿";
+    const drug = state.workingMeta.drug_brand_name || state.workingMeta.project_name || "当前单药品";
+    $("graphQaContext").textContent = `${drug} · ${version} · ${nodes.length} 个实体 · ${edges.length} 条关系`;
+  }
+
+  function resetGraphQa(message = "选择示例问题或输入自己的问题，开始验证当前图谱。") {
+    state.graphQaEpoch++;
+    state.graphEvidence = null;
+    $("graphEvidenceBanner").hidden = true;
+    const hint = document.createElement("p");
+    hint.className = "chat-empty-hint";
+    hint.textContent = message;
+    $("graphQaStream").replaceChildren(hint);
+    const examples = $("graphQaExamples");
+    examples.replaceChildren();
+    const categories = new Set(state.workingGraph.nodes.map((node) => node.category));
+    const questions = [
+      ["Criteria", "申请入组有哪些条件？"],
+      ["PaymentRule", "支付权益有哪些触发条件？"],
+      ["Material", "申请审核或理赔要准备哪些材料？"],
+      ["Exception", "有哪些异常情况需要备案或处理？"],
+    ];
+    for (const [category, question] of questions) {
+      if (!categories.has(category)) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-secondary btn-xs";
+      button.textContent = question;
+      button.addEventListener("click", () => {
+        $("graphQaQuestion").value = question;
+        $("graphQaQuestion").focus();
+      });
+      examples.append(button);
+    }
+    examples.hidden = !examples.childElementCount;
+    refreshGraphQaContext();
+  }
+
+  function showGraphEvidence(result, nodeId, edgeId) {
+    state.graphEvidence = {
+      nodeIds: new Set(result.nodes.map((node) => node.id)),
+      edgeIds: new Set(result.relations.map((edge) => edge.id)),
+    };
+    const edge = result.relations.find((item) => item.id === edgeId);
+    const focusIds = nodeId ? [nodeId] : edge ? [edge.source, edge.target] : [...state.graphEvidence.nodeIds];
+    state.selectedCategory = "ALL";
+    state.graphSearch = "";
+    $("graphSearchInput").value = "";
+    $("graphEvidenceLabel").textContent = `问答证据 · ${result.nodes.length} 个实体 · ${result.relations.length} 条关系`;
+    $("graphEvidenceBanner").hidden = false;
+    switchTab("graph");
+    switchGraphEditMode("canvas");
+    if (nodeId || edge) selectGraphNode(focusIds[0]);
+    requestAnimationFrame(() => kgRenderer.focusEvidence(new Set(focusIds)));
+  }
+
+  function appendGraphQaAnswer(question, expected, result) {
+    const labels = { answered: "已回答", matched: "匹配到规则", insufficient: "证据不足" };
+    const stream = $("graphQaStream");
+    stream.querySelector(".chat-empty-hint")?.remove();
+    const turn = document.createElement("div");
+    turn.className = "chat-turn";
+    const nodes = new Map(result.nodes.map((node) => [node.id, node]));
+    const evidence = [
+      ...result.relations.map((edge) => ({
+        id: edge.id,
+        kind: "edge",
+        title: `${nodes.get(edge.source)?.label || edge.source} → ${edge.relation} → ${nodes.get(edge.target)?.label || edge.target}`,
+        detail: edge.condition,
+        source: edge.source_ref,
+      })),
+      ...result.nodes.map((node) => ({
+        id: node.id,
+        kind: "node",
+        title: node.label,
+        detail: node.attributes || node.summary,
+        source: [node.source_ref, node.verify_status === "待人工确认" ? node.verify_status : ""].filter(Boolean).join(" · "),
+      })),
+    ];
+    const normalize = (value) => value.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+    const answerText = normalize(result.answer);
+    const missing = expected.filter((point) => {
+      const term = normalize(point).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const start = /^\d/.test(term) ? "(?<![\\d.])" : "";
+      const end = /\d$/.test(term) ? "(?![\\d.])" : "";
+      return result.status === "insufficient" || !new RegExp(start + term + end).test(answerText);
+    });
+    turn.innerHTML = `
+      <div class="msg-user">${escapeHtml(question)}</div>
+      <div class="msg-agent-card">
+        <div class="agent-trace-header">
+          <strong>${escapeHtml(labels[result.status])}</strong>
+          <span>${escapeHtml(result.engine)}</span>
+        </div>
+        <div class="agent-answer-body markdown-body">${renderMarkdown(result.answer)}
+          ${result.warning ? `<p class="graph-qa-check">${escapeHtml(result.warning)}</p>` : ""}
+          ${expected.length ? `<p class="graph-qa-check"><strong>关键点核验 ${expected.length - missing.length}/${expected.length}</strong> · ${missing.length ? `待核对：${escapeHtml(missing.join("、"))}` : "全部命中"}</p>` : ""}
+        </div>
+        ${evidence.length ? `<div class="agent-trace-footer">
+          <div class="trace-pills">
+            <strong>图谱证据 · ${result.nodes.length} 个实体 · ${result.relations.length} 条关系</strong>
+            <button type="button" class="btn-link" data-qa-show-all>在画布查看</button>
+          </div>
+          <ul class="graph-qa-evidence">${evidence.map((item) => `<li>
+            <button type="button" class="entity-jump-chip" data-qa-${item.kind}="${escapeHtml(item.id)}">${escapeHtml(item.id)} · ${escapeHtml(item.title)}</button>
+            ${item.detail ? `<p>${escapeHtml(item.detail)}</p>` : ""}
+            <p>来源 · ${escapeHtml(item.source || "图谱未标注")}</p>
+          </li>`).join("")}</ul>
+        </div>` : ""}
+      </div>
+    `;
+    turn.querySelector("[data-qa-show-all]")?.addEventListener("click", () => showGraphEvidence(result));
+    for (const btn of turn.querySelectorAll("[data-qa-node], [data-qa-edge]")) {
+      btn.addEventListener("click", () => showGraphEvidence(result, btn.dataset.qaNode, btn.dataset.qaEdge));
+    }
+    stream.append(turn);
+    turn.scrollIntoView({ block: "start" });
+  }
+
+  async function runGraphQa(event) {
+    event.preventDefault();
+    if (!canChangeWorkspace()) return;
+    if (!state.workingGraph.nodes.length) {
+      showToast("请先提取包含实体的知识图谱");
+      return;
+    }
+    const question = $("graphQaQuestion").value.trim();
+    if (!question) return;
+    const expected = [...new Set($("graphQaExpected").value.split(/[,，、\n]+/).map((item) => item.trim()).filter(Boolean))];
+    const epoch = state.graphQaEpoch;
+    const button = $("sendGraphQaBtn");
+    button.disabled = true;
+    button.textContent = "正在核对图谱…";
+    try {
+      const resp = await fetch(resolveApiUrl("./api/graph-qa"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question,
+          knowledge_graph: { nodes: state.workingGraph.nodes, edges: state.workingGraph.edges },
+          llm_config: state.llmConfig,
+        }),
+      });
+      const result = await resp.json();
+      if (!result.ok) throw new Error(result.error || "图谱问答失败");
+      if (state.graphQaEpoch === epoch) appendGraphQaAnswer(question, expected, result);
+    } catch (err) {
+      showToast(`图谱问答失败：${err.message}`);
+    } finally {
+      button.disabled = false;
+      button.textContent = "运行问答测试";
+    }
+  }
+
   function jumpToGraphEntityByLabel(entityLabel) {
     if (!state.graphExtracted) return;
     const found = (state.workingGraph.nodes || []).find(
       (n) => n.label === entityLabel || n.label.includes(entityLabel) || entityLabel.includes(n.label)
     );
+    state.graphEvidence = null;
+    $("graphEvidenceBanner").hidden = true;
     switchTab("graph");
     switchGraphEditMode("canvas");
     if (found) {
@@ -1643,6 +2074,7 @@
       });
       li.querySelector("[data-run-case]").addEventListener("click", async (ev) => {
         ev.stopPropagation();
+        if (!canChangeWorkspace()) return;
         await executeSingleTestCase(idx);
       });
       listEl.appendChild(li);
@@ -1655,10 +2087,7 @@
   }
 
   async function askSingleDrugAgent(question, expectedPoints = null) {
-    const snapNodes =
-      (state.savedSnapshot && state.savedSnapshot.knowledge_graph && state.savedSnapshot.knowledge_graph.nodes) ||
-      state.workingGraph.nodes ||
-      [];
+    const snapNodes = state.knowledgeSource.graph.knowledge_graph.nodes;
     const resp = await fetch(resolveApiUrl("./api/agent-qa"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1742,6 +2171,7 @@
   }
 
   async function runAllTestSuite() {
+    if (!canChangeWorkspace()) return;
     if (!state.liveMarkdown) {
       showToast("请先基于图谱规则生成单文件综合 Markdown");
       return;
@@ -1778,7 +2208,21 @@
     $("stepPill1").addEventListener("click", () => $("priorNotesInput").focus());
     $("stepPill2").addEventListener("click", () => state.graphExtracted && switchTab("graph"));
     $("stepPill3").addEventListener("click", () => state.mdGenerated && switchTab("markdown"));
-    $("stepPill4").addEventListener("click", () => state.mdGenerated && switchTab("agent"));
+    $("stepPill4").addEventListener("click", () => state.graphExtracted && switchTab("agent"));
+    $("openGraphQaBtn").addEventListener("click", () => {
+      setAgentMode("graph");
+      switchTab("agent");
+      $("graphQaQuestion").focus();
+    });
+    $("agentGraphModeBtn").addEventListener("click", () => setAgentMode("graph"));
+    $("agentMarkdownModeBtn").addEventListener("click", () => setAgentMode("markdown"));
+    $("graphQaForm").addEventListener("submit", runGraphQa);
+    $("clearGraphQaBtn").addEventListener("click", () => resetGraphQa());
+    $("clearGraphEvidenceBtn").addEventListener("click", () => {
+      state.graphEvidence = null;
+      $("graphEvidenceBanner").hidden = true;
+      kgRenderer.draw();
+    });
 
     // 左侧资料上传与两步按钮
     $("priorNotesInput").addEventListener("input", () => {
@@ -1805,34 +2249,18 @@
     $("emptyLoadSampleBtn").addEventListener("click", () => loadSamplePack(true));
 
     $("resetAllBtn").addEventListener("click", () => {
-      $("projectNameInput").value = "";
-      $("drugNameInput").value = "";
-      $("paymentModelInput").value = "";
-      $("priorNotesInput").value = "";
-      $("priorCharCount").textContent = "0 字";
-      state.parsedDocs = [];
-      state.graphExtracted = false;
-      state.mdGenerated = false;
-      state.savedSnapshot = null;
-      state.auditReport = null;
-      state.graphRevision = 0;
-      state.liveMarkdown = "";
-      renderParsedDocList();
-      renderAuditReport();
-      $("emptyStage").hidden = false;
-      $("projectMetaStrip").hidden = true;
-      $("warningBanner").hidden = true;
-      ["panelGraph", "panelWiki", "panelMarkdown", "panelAgent"].forEach((id) => ($(id).hidden = true));
-      $("dockGenerateMdBtn").disabled = true;
-      $("copyMdQuickBtn").disabled = true;
-      $("downloadMdQuickBtn").disabled = true;
-      $("graphCountBadge").textContent = "待提取";
-      $("wikiCountBadge").textContent = "待生成";
-      $("mdSizeBadge").textContent = "待生成";
-      $("testPassBadge").textContent = "未测试";
+      if (!canChangeWorkspace()) return;
+      applyProjectInputs({ project_context: {}, prior_notes: "", parsed_docs: [] });
+      clearWorkbenchResults();
       showToast("工作台已重置");
     });
 
+    $("openHistoryBtn").addEventListener("click", () => {
+      $("historyDialog").showModal();
+      renderHistory();
+    });
+    $("closeHistoryBtn").addEventListener("click", () => $("historyDialog").close());
+    $("historyTypeFilter").addEventListener("change", renderHistory);
     $("runExtractGraphBtn").addEventListener("click", runStage1ExtractGraph);
     $("dockGenerateMdBtn").addEventListener("click", runStage2GenerateMdFromGraph);
 
@@ -2031,6 +2459,29 @@
     $("comprehensiveMdEditor").addEventListener("input", (e) => {
       syncMarkdownEditorAndStats(e.target.value, true);
     });
+    $("saveMdHistoryBtn").addEventListener("click", async () => {
+      if (!state.liveMarkdown.trim()) {
+        showToast("请输入知识库正文后再存入历史");
+        return;
+      }
+      const { inputs, graph, engine, warning } = state.knowledgeSource;
+      const knowledge = {
+        comprehensive_markdown: state.liveMarkdown,
+        wiki_sections: state.wikiSections,
+        test_suite: state.testCases.map(({ status, result, ...test }) => test),
+        engine,
+        warning,
+      };
+      const button = $("saveMdHistoryBtn");
+      button.disabled = true;
+      try {
+        if (await saveHistory("knowledge", { inputs, graph, knowledge }, "Markdown 知识库（手动保存）")) {
+          showToast("当前 Markdown 已存入历史");
+        }
+      } finally {
+        button.disabled = false;
+      }
+    });
     $("copyMdBtn").addEventListener("click", copyComprehensiveMarkdown);
     $("copyMdQuickBtn").addEventListener("click", copyComprehensiveMarkdown);
     $("downloadMdBtn").addEventListener("click", downloadComprehensiveMarkdown);
@@ -2076,6 +2527,7 @@
 
     $("agentChatForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (!canChangeWorkspace()) return;
       if (!state.liveMarkdown) {
         showToast("请先基于图谱规则生成单文件综合 Markdown");
         return;

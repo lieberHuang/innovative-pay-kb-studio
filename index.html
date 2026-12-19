@@ -41,6 +41,7 @@
 
     <div class="topbar-actions">
       <span class="engine-status-badge" id="serverEngineBadge">正在检测推理引擎...</span>
+      <button type="button" class="btn btn-secondary" id="openHistoryBtn">历史记录</button>
       <button type="button" class="btn btn-secondary" id="openConfigBtn">模型设置</button>
     </div>
   </header>
@@ -145,8 +146,8 @@
             <span class="tab-badge accent" id="mdSizeBadge">待生成</span>
           </button>
           <button type="button" class="tab-btn" role="tab" data-tab="agent" id="tabBtnAgent">
-            4. 单药品 Agent 测试流
-            <span class="tab-badge" id="testPassBadge">未测试</span>
+            4. 单药品 Agent 测试
+            <span class="tab-badge" id="testPassBadge" hidden>未测试</span>
           </button>
         </div>
 
@@ -219,6 +220,7 @@
           </div>
 
           <div class="gov-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="openGraphQaBtn">测试图谱问答</button>
             <button type="button" class="btn btn-secondary btn-sm" id="toggleAuditDrawerBtn" hidden>
               准确性审计报告
             </button>
@@ -282,6 +284,10 @@
             </div>
             <div class="canvas-stage-wrap" id="canvasStageWrap">
               <canvas id="kgCanvas"></canvas>
+              <div class="graph-evidence-banner" id="graphEvidenceBanner" hidden>
+                <span id="graphEvidenceLabel"></span>
+                <button type="button" class="btn-link" id="clearGraphEvidenceBtn">清除高亮</button>
+              </div>
               <div class="canvas-hint">滚轮缩放 · 拖拽节点调整布局 · 点击任意节点在右侧直接编辑属性与关系</div>
             </div>
           </div>
@@ -528,6 +534,7 @@
             </div>
             <div class="md-actions">
               <span class="sync-indicator" id="mdSyncStatus">已与 Agent 测试流实时绑定</span>
+              <button type="button" class="btn btn-secondary btn-xs" id="saveMdHistoryBtn">存入历史</button>
               <button type="button" class="btn btn-secondary btn-xs" id="copyMdBtn">复制全文</button>
               <button type="button" class="btn btn-primary btn-xs" id="downloadMdBtn">下载 .md 文件</button>
             </div>
@@ -548,7 +555,36 @@
 
       <!-- 面板 4：单药品 Agent 问答测试流 -->
       <div class="tab-panel" id="panelAgent" hidden>
-        <div class="agent-test-layout">
+        <div class="agent-mode-bar">
+          <div class="mode-seg-group" role="group" aria-label="选择 Agent 测试知识来源">
+            <button type="button" class="seg-btn active" id="agentGraphModeBtn" aria-pressed="true">图谱问答</button>
+            <button type="button" class="seg-btn" id="agentMarkdownModeBtn" aria-pressed="false">Markdown 测试流</button>
+          </div>
+          <span class="agent-mode-context" id="graphQaContext"></span>
+        </div>
+
+        <div class="agent-sandbox-col agent-mode-panel" id="agentGraphMode">
+          <div class="sandbox-header">
+            <div>
+              <h3 class="sandbox-title">单药品图谱问答</h3>
+              <p class="sandbox-desc">每道题使用当前图谱独立作答。点击答案下方的证据可在画布上定位。</p>
+            </div>
+            <button type="button" class="btn-link muted" id="clearGraphQaBtn">清空测试</button>
+          </div>
+          <div class="graph-qa-examples" id="graphQaExamples"></div>
+          <div class="chat-stream graph-qa-stream" id="graphQaStream" role="log" aria-live="polite"></div>
+          <form class="graph-qa-form" id="graphQaForm">
+            <div class="graph-qa-fields">
+              <label for="graphQaQuestion">测试问题</label>
+              <input id="graphQaQuestion" class="text-input" placeholder="例如：这款药的支付权益有什么触发条件？" maxlength="1000" required />
+              <label for="graphQaExpected">预期关键点（可选）</label>
+              <input id="graphQaExpected" class="text-input" placeholder="例如：发票、2个工作日" maxlength="400" />
+            </div>
+            <button type="submit" class="btn btn-primary" id="sendGraphQaBtn">运行问答测试</button>
+          </form>
+        </div>
+
+        <div class="agent-test-layout agent-mode-panel" id="agentMarkdownMode" hidden>
           <div class="test-suite-col">
             <div class="suite-header">
               <div>
@@ -697,9 +733,31 @@
     </div>
   </div>
 
+  <dialog class="modal-card modal-lg history-dialog" id="historyDialog" aria-labelledby="historyTitle">
+    <div class="modal-header">
+      <h3 id="historyTitle">历史记录</h3>
+      <button type="button" class="btn-close" id="closeHistoryBtn" aria-label="关闭历史记录">×</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-note">记录保存在当前浏览器。恢复记录后，可以继续抽检文档、编辑图谱或使用已生成的知识库。</p>
+      <div class="history-filter">
+        <label for="historyTypeFilter">记录类型</label>
+        <select class="text-input" id="historyTypeFilter">
+          <option value="all">全部</option>
+          <option value="document">文档解析</option>
+          <option value="graph">图谱提取与校准</option>
+          <option value="knowledge">Markdown 知识库</option>
+        </select>
+      </div>
+      <p class="history-status" id="historyStatus" role="status"></p>
+      <ul class="history-list" id="historyList"></ul>
+    </div>
+  </dialog>
+
   <!-- 轻提示 Toast -->
   <div class="toast" id="appToast" hidden></div>
 
+  <script src="./history.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>
